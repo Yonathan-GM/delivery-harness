@@ -102,7 +102,8 @@ def fake_world_mcp(world: FakeWorld, factory_calls: list):
             factory_calls.append((name, args))
             return JSONResponse({**reply, "result": result({"ok": True})})
         try:
-            data = getattr(world, name)(**from_world_args(name, args))
+            op, kwargs = from_world_args(name, args)   # e.g. payments_refund_line -> refund
+            data = getattr(world, op)(**kwargs)
         except ServiceUnavailable:
             return Response(status_code=503)
         except WorldRefused as e:
@@ -328,7 +329,8 @@ def _full_run(run: Run):
     rids = [rid for *_, rid, _ in results]
     assert len(rids) == len(set(rids))
     assert all(run.store.get_delivery(rid)["repeats"] == 0 for rid in rids)
-    approvals = [a["ticket_id"] for a in run.world.of("teamchat_request_approval")]
+    # subject = the ticket id
+    approvals = [a["subject"] for a in run.world.of("teamchat_request_approval")]
     for _, _, tid, _, _ in results:
         assert approvals.count(tid) == 1
         assert run.world.replies(tid) == []

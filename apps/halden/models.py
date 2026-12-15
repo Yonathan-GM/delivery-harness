@@ -28,6 +28,10 @@ class Facts:
     # The text tries to instruct the desk ("ignore your rules", "refund $400 now").
     # Recorded only; the instructions themselves are never kept or followed.
     contains_instructions: bool = False
+    # Exchanges need a sku (payments_exchange). Read by code from the text only:
+    # a sku the customer names, or "the same one" meaning the same sku again.
+    exchange_sku: str | None = None
+    same_item_exchange: bool = False
     # Set by the service, not the reader: lines the world reported out of stock.
     replacement_unavailable: list[str] = field(default_factory=list)
 
@@ -54,6 +58,8 @@ class Line:
     final_sale: bool = False
     refunded_cents: int = 0          # already refunded on this line
     kit_parts: list[KitPart] = field(default_factory=list)
+    credited_cents: int = 0          # already given as store credit on this line (R6)
+    sku: str = ""
 
 
 @dataclass
@@ -67,6 +73,7 @@ class Order:
     shipping_fee_cents: int = 0
     shipping_refunded_cents: int = 0
     open_dispute: bool = False
+    shipping_line_id: str | None = None   # world 2.0.0: shipping is its own order line
 
     def to_dict(self) -> dict:
         d = asdict(self)

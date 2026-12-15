@@ -10,7 +10,8 @@ from apps.halden.reader import KeywordReader
 from apps.halden.service import Desk
 from apps.halden.state import State
 from apps.halden.world import (ArgAdapter, FakeWorld, HttpWorld, WorldNotAllowed, WorldRefused,
-                               fake_tools_list, from_world_args, to_order, to_ticket, world_url_ok)
+                               customer_id_for, fake_tools_list, from_world_args, to_order,
+                               to_ticket, world_url_ok)
 from factory.orders import Factory
 from factory.records import Records
 from frontdoor.router import Router
@@ -58,42 +59,62 @@ def schema(props: dict, required=()):
             "properties": {k: {"type": v} for k, v in props.items()}}
 
 
-def test_adapter_uses_the_names_the_world_declares():
-    tools = [{"name": "payments_refund", "inputSchema": schema(
-        {"order_id": "string", "line": "string", "amount_cents": "integer",
-         "include_shipping": "boolean", "idempotency_key": "string"},
-        ["order_id", "line", "amount_cents", "idempotency_key"])}]
-    a = ArgAdapter(tools)
-    args = a.build("payments_refund", {"order_id": "HT-1", "line_id": "L1", "amount": 4500,
-                                       "shipping": 695, "reason": "R3"}, "k1")
-    assert args == {"order_id": "HT-1", "line": "L1", "amount_cents": 4500,
-                    "include_shipping": True, "idempotency_key": "k1"}  # reason has no field
+def test_adapter_picks_the_tool_name_tools_list_has():
+    long = [{"name": "payments_refund_line", "inputSchema": schema(
+        {"amount": "integer", "reason": "string", "line_id": "string", "order_id": "string",
+         "idempotency_key": "string"})},
+            {"name": "helpdesk_set_ticket_status", "inputSchema": schema(
+                {"status": "string", "ticket_id": "string", "idempotency_key": "string"})}]
+    tool, args = ArgAdapter(long).build("payments_refund", {
+        "amount": 4500, "reason": "R3, R5", "line_id": "L1", "order_id": "HT-1"}, "k1")
+    assert tool == "payments_refund_line"
+    assert args == {"amount": 4500, "reason": "R3, R5", "line_id": "L1", "order_id": "HT-1",
+                    "idempotency_key": "k1"}
+    assert ArgAdapter(long).tool_name("helpdesk_set_status") == "helpdesk_set_ticket_status"
+    short = [{"name": "payments_refund", "inputSchema": schema({"amount": "integer"})}]
+    assert ArgAdapter(short).tool_name("payments_refund") == "payments_refund"
+    assert ArgAdapter(None).tool_name("payments_credit") == "payments_credit"  # guide's name
+
+
+def test_adapter_coerces_to_declared_types():
+    tools = [{"name": "payments_label", "inputSchema": schema(
+        {"free": "boolean", "line_id": "string", "order_id": "string",
+         "idempotency_key": "string"})}]
+    _, args = ArgAdapter(tools).build("payments_label", {"free": 1, "line_id": 7,
+                                                         "order_id": "HT-1"}, "k")
+    assert args == {"free": True, "line_id": "7", "order_id": "HT-1", "idempotency_key": "k"}
 
 
 def test_adapter_logs_mismatches_clearly(caplog):
     tools = [{"name": "teamchat_post", "inputSchema": schema(
         {"channel": "string", "msg": "string", "priority": "string"}, ["channel", "priority"])}]
     with caplog.at_level(logging.WARNING, logger="halden.world"):
-        args = ArgAdapter(tools).build("teamchat_post", {"channel": "refunds", "text": "x"}, "k")
-    assert args == {"channel": "refunds"}
+        adapter = ArgAdapter(tools)
+        tool, args = adapter.build("teamchat_post", {"channel": "refunds", "text": "x"}, "k")
+        adapter.build("payments_exchange", {"sku": "S", "line_id": "L", "order_id": "O"}, "k")
+    assert (tool, args) == ("teamchat_post", {"channel": "refunds"})
     text = caplog.text
     assert "WORLD SCHEMA MISMATCH teamchat_post: no field for text" in text
     assert "no idempotency_key field" in text and "world requires priority" in text
+    assert "payments_exchange: none of payments_exchange is in the world's tools/list" in text
 
 
-def test_adapter_without_schema_uses_the_first_names():
-    args = ArgAdapter(None).build("helpdesk_customer_returns", {"customer": "c@x", "days": 90})
-    assert args == {"customer": "c@x", "days": 90}
+def test_adapter_without_schema_uses_the_viewer_names():
+    assert ArgAdapter(None).build("helpdesk_customer_returns", {"days": 90, "customer": "cus_1"}) \
+        == ("helpdesk_customer_returns", {"days": 90, "customer": "cus_1"})
+    assert ArgAdapter(None).build("payments_find_orders", {"customer": "a@b"}) == (
+        "payments_find_orders", {"query": "a@b"})
 
 
 def test_fake_schemas_round_trip_through_the_adapter():
     a = ArgAdapter(fake_tools_list())
     assert a.check() == []
-    args = a.build("teamchat_request_approval", {"channel": "refund-approvals", "subject": "s",
-                                                 "amount": 41200, "ticket_id": "T"}, "k")
-    assert from_world_args("teamchat_request_approval", args) == {
-        "channel": "refund-approvals", "summary": "s", "amount_cents": 41200,
-        "ticket_id": "T", "idempotency_key": "k"}
+    tool, args = a.build("payments_credit", {"amount": 8200, "reason": "R8, R5", "line_id": "L",
+                                             "customer": "cus_1", "order_id": "HT-7"}, "k")
+    assert tool == "payments_credit_line"
+    assert from_world_args(tool, args) == ("payments_credit", {
+        "amount_cents": 8200, "reason": "R8, R5", "line_id": "L", "customer": "cus_1",
+        "order_id": "HT-7", "idempotency_key": "k"})
 
 
 # ---- https guard ---------------------------------------------------------------------------
@@ -155,13 +176,40 @@ def test_hash_channel_is_unknown_to_the_world():
     assert V1.approval_channel == "refund-approvals"
 
 
-def test_refund_is_per_line_and_refuses_above_remaining():
+def test_refund_line_is_per_line_and_refuses_above_remaining():
     w = FakeWorld()
     w.add_order({**jacket("HT-79", "a@b"), "shipping_fee": 695})
-    w.payments_refund("HT-79", "HT-79-1", 18000, "k1", shipping_cents=695)
-    with pytest.raises(WorldRefused, match="remaining"):
-        w.payments_refund("HT-79", "HT-79-1", 1, "k2")
-    assert w.orders["HT-79"]["lines"][0]["remaining"] == 0
+    w.payments_refund("HT-79", "HT-79-1", 18000, "k1")
+    w.payments_refund("HT-79", "HT-79-ship", 695, "k2")          # the shipping line
+    with pytest.raises(WorldRefused, match="exceeds_remaining"):
+        w.payments_refund("HT-79", "HT-79-1", 1, "k3")
+    assert [ln["remaining"] for ln in w.orders["HT-79"]["lines"]] == [0, 0]
+
+
+def test_order_shipping_line_and_credited():
+    raw = {"order_id": "HT-80", "customer_id": "cus_9", "delivered_on": "2026-12-01",
+           "lines": [{"line_id": "L1", "name": "Tent", "sku": "TENT-2P", "paid": 42000,
+                      "refunded": 0, "credited": 10000, "remaining": 32000},
+                     {"line_id": "S1", "type": "shipping", "name": "Shipping", "paid": 695,
+                      "refunded": 0, "remaining": 695}]}
+    o = to_order(raw)
+    assert [ln.line_id for ln in o.lines] == ["L1"]                # shipping is not an item
+    assert (o.shipping_line_id, o.shipping_fee_cents, o.shipping_refunded_cents) == ("S1", 695, 0)
+    assert o.lines[0].credited_cents == 10000 and o.lines[0].sku == "TENT-2P"
+
+
+def test_credit_needs_the_customer_and_exchange_a_sku_and_one_label_per_line():
+    w = FakeWorld()
+    w.add_order(jacket("HT-81", "c@d"))
+    with pytest.raises(WorldRefused, match="customer_required"):
+        w.payments_credit("HT-81", "HT-81-1", 100, "", "k1")
+    w.payments_credit("HT-81", "HT-81-1", 100, customer_id_for("c@d"), "k2")
+    with pytest.raises(WorldRefused, match="sku_required"):
+        w.payments_exchange("HT-81", "HT-81-1", "", "k3")
+    w.payments_label("HT-81", "HT-81-1", False, "k4")
+    with pytest.raises(WorldRefused, match="label_exists"):
+        w.payments_label("HT-81", "HT-81-1", False, "k5")
+    w.helpdesk_set_status("T", "open", "k6")                      # open is a status too
 
 
 # ---- factory: tools/list snapshot at the start of a run ----------------------------------
@@ -176,7 +224,8 @@ class ToolsClient:
         tools = [t for t in fake_tools_list() if t["name"] != "payments_label"]
         bad = schema({"order_id": "string", "line_id": "string", "amount": "integer",
                       "idempotency_key": "string", "currency": "string"}, ["currency"])
-        return [t if t["name"] != "payments_refund" else {**t, "inputSchema": bad} for t in tools]
+        return [t if t["name"] != "payments_refund_line" else {**t, "inputSchema": bad}
+                for t in tools]
 
 
 def test_factory_saves_world_tools_and_mismatches(tmp_path):
@@ -189,7 +238,7 @@ def test_factory_saves_world_tools_and_mismatches(tmp_path):
     saved = json.loads((tmp_path / "run-1" / "world-tools.json").read_text())
     assert len(saved["tools"]) == len(fake_tools_list()) - 1
     assert saved["mismatches"] == issues
-    assert any("payments_refund: world requires currency" in i for i in issues)
+    assert any("payments_refund_line: world requires currency" in i for i in issues)
     assert "ft" not in json.dumps(saved)  # no token written
 
 
