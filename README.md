@@ -1,14 +1,14 @@
 # TRP2 Week 2 – Delivery harness
 
-Status: **step 1 – the front door** (Factory contract v1). The factory (discovery, build, deploy)
-and the Halden Trail refund desk come next.
+Status: **step 2 – Halden Trail refund desk v1** behind the front door (step 1). The factory
+(discovery, build, deploy) comes next.
 
 ## Run it
 
 ```bash
 uv sync                      # installs starlette, uvicorn, pytest
 cp .env.example .env         # fill in SIMHOURS_SECRET after registering
-uv run pytest -q             # 11 end-to-end tests, no Sim Hours needed
+uv run pytest -q             # front door + refund desk checks, no Sim Hours needed
 uv run python -m frontdoor   # serves MCP on http://localhost:$PORT/mcp
 ```
 
@@ -30,6 +30,40 @@ the address you register in Sim Hours is `https://<your-host>/mcp`.
 - Every answer records `served_by_version`; a delivery is pinned to the version live when it arrived.
 - Failures (no live version, app error) are **not** stored, so Sim Hours' single retry can still succeed;
   apps use idempotency keys on every world call, so a retry can't repeat a side effect.
+
+## Halden Trail refund desk (`apps/halden/`)
+
+One version = one process serving `POST /deliver` and `GET /health`:
+`HALDEN_VERSION=1.0.0 PORT=9001 uv run python -m apps.halden`.
+
+| File | What it does |
+|---|---|
+| `policy.py` | Pure `decide(facts, order, history, virtual_now, policy) -> Decision`. R1–R12 in plain code; amounts in integer cents, rounding half up. Seasonal numbers live in `PolicyConfig`; `V2` (holiday change order) is config only. |
+| `reader.py` | Ticket text -> `Facts` (condition, remedy, items, injury, legal, order number, emails). `KeywordReader` is deterministic; never extracts amounts or instructions. |
+| `world.py` | `World` interface; `HttpWorld` (MCP over urllib, one `_call` + tolerant adapters); `RetryingWorld` (backoff on 503); `FakeWorld` for tests. |
+| `state.py` | Shared SQLite (`HALDEN_STATE_DB`): decisions per (ticket, customer message), pending approvals, finished world calls. A newer version finishes what an older one started. |
+| `service.py` | `ticket.created` and `approval.decided`. Above the limit: request approval, note, `deferred`. |
+
+Exactly once: money calls are keyed `halden:<ticket>:<line>:<action>`; replies/notes/statuses add the
+customer message they answer. Finished calls are recorded and skipped on retry, and a decision is marked
+complete only after all of its actions succeeded (a crash part-way is resumed by the retry).
+
+**Defaults to confirm** (not stated in the brief):
+- R10 compares each single refund or credit to the limit, not the ticket total (confirm with Tomás).
+  If any one action needs approval, the whole ticket's actions wait for it.
+- Wrong item and damaged on arrival follow the R3 path (replacement first, free label, shipping refunded).
+- Worn and not defective -> declined. R8 applies whenever the order's gift flag is set.
+- Approval rejected -> internal note and hand to a person; no money, no customer reply.
+- In the R2 window, a customer who already chose credit or exchange gets it; otherwise both are offered.
+- The R11 return count excludes the current ticket. Exchanges carry a paid label (no money deducted).
+- The V2 10% late-credit bonus is added after the R6 cap (the brief's $167.20 on a $160 item).
+
+**Next steps:** `LLMReader` (OpenAI-compatible `READER_BASE_URL`/`READER_API_KEY`/`READER_MODEL`, returns
+the same `Facts`, falls back to the keyword reader) is a stub. `HttpWorld` argument names follow the
+brief and must be checked against the scenario's tool schemas once it opens.
+
+Checks: `checks/test_halden_examples.py` (E1–E10 in exact cents, approvals, duplicates, 503s, crash and
+resume, version switch, follow-up messages, injection, v2).
 
 ## Credits
 The MCP JSON-RPC handling is written by hand on Starlette and Uvicorn (open source).
