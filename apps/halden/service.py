@@ -5,7 +5,13 @@ Deliveries handled:
 - ticket.created   read ticket -> facts -> order -> history -> decide -> run actions.
                    Above the approval limit (R10): request approval, note, "deferred".
 - approval.decided approved: run the held actions (refund/credit, reply, solved).
-                   rejected: note + hand to a person. Duplicates change nothing.
+                   rejected: note + hand to a person. Duplicates change nothing
+                   (deduped on approval_id; the front door also dedupes webhook-ids).
+                   Arrives as a deliver or as a world webhook; one that comes before
+                   its approval is saved is kept and applied once it is.
+- refund.settled   world webhook: recorded (refund_id, order, amount, status).
+- Backup: after a delivery, pending approvals requested 25+ virtual minutes ago
+  are checked with teamchat_get_approval (the webhook may never come).
 
 Exactly once: every world call that changes something carries a deterministic
 idempotency key, and finished calls are recorded in the shared state so a
@@ -39,6 +45,7 @@ from .world import (HttpWorld, RetryingWorld, WorldNotAllowed, WorldRefused, cou
 
 log = logging.getLogger("halden")
 
+APPROVAL_POLL_MINUTES = 25   # decisions come ~20 virtual minutes after the request
 APPROVED_WORDS = {"approved", "approve", "accepted", "granted", "yes"}
 REJECTED_WORDS = {"rejected", "reject", "denied", "declined", "no"}
 
@@ -75,6 +82,7 @@ class Desk:
         self.reader, self.version = reader, version
         self._locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
         self._guard = threading.Lock()
+        self._polling = threading.Lock()   # one approval backup check at a time
 
     def _lock(self, key: str) -> threading.Lock:
         with self._guard:
@@ -89,8 +97,22 @@ class Desk:
         if kind == "ticket.created":
             return self.ticket_created(payload, body.get("virtual_now"))
         if kind == "approval.decided":
-            return self.approval_decided(payload)
+            event_id = payload.get("event_id") or body.get("webhook_id")
+            return self.approval_decided({**payload, "event_id": event_id})
+        if kind == "refund.settled":
+            return self.refund_settled(payload, body.get("webhook_id"), body.get("virtual_now"))
         raise BadRequest(f"unsupported kind {kind!r}")
+
+    def refund_settled(self, data: dict, event_id, timestamp) -> dict:
+        refund_id = str(data.get("refund_id") or "")
+        if not refund_id:
+            raise BadRequest("refund.settled without refund_id")
+        amount = data.get("amount")
+        new = self.state.record_settlement(
+            refund_id, data.get("order_id"), amount if isinstance(amount, int) else None,
+            str(data.get("status") or "settled"), event_id, timestamp)
+        return {"status": "handled", "summary": f"refund {refund_id} settled"
+                + ("" if new else " (already recorded)")}
 
     # ------------------------------------------------------------ tickets
     def ticket_created(self, payload: dict, virtual_now) -> dict:
@@ -126,7 +148,7 @@ class Desk:
             decision = decide(facts, order, history, today, policy)
             inputs = {"facts": facts.to_dict(), "order": order.to_dict() if order else None,
                       "history": history.recent_returns, "virtual_now": today.isoformat(),
-                      "policy_version": policy.version}
+                      "virtual_time": str(virtual_now), "policy_version": policy.version}
             if not self.state.start_decision(ticket_id, msg_key, policy.version,
                                              self.version, inputs, decision.to_dict()):
                 row = self.state.get_decision(ticket_id, msg_key)  # another version won
@@ -205,10 +227,16 @@ class Desk:
             approval_id = str(res.get("approval_id") or res.get("id")
                               or f"{ticket_id}:{msg_key}")
             self.state.save_approval(approval_id, ticket_id, msg_key,
-                                     [asdict(a) for a in decision.held])
+                                     [asdict(a) for a in decision.held],
+                                     requested_at=inputs.get("virtual_time"))
             result = {"status": "deferred",
                       "summary": f"{decision.summary} [approval {approval_id}]"}
             self.state.finish_decision(ticket_id, msg_key, "deferred", result)
+            early = self.state.pop_early_decision(approval_id)
+            if early:  # the decision overtook the request: apply it now
+                return self.approval_decided({"approval_id": approval_id,
+                                              "decision": early["outcome"],
+                                              "event_id": early["event_id"]})
             return result
         result = {"status": "handled", "summary": decision.summary}
         self.state.finish_decision(ticket_id, msg_key, "complete", result)
@@ -234,8 +262,12 @@ class Desk:
         if not row and payload.get("ticket_id"):
             row = self.state.find_open_approval_for_ticket(str(payload["ticket_id"]))
         if not row:
-            return {"status": "handled",
-                    "summary": f"no approval {approval_id or '?'} known here; nothing changed"}
+            if approval_id:  # reordered: keep the decision until the approval is saved
+                self.state.save_early_decision(approval_id, outcome, event_id)
+                return {"status": "handled", "summary":
+                        f"approval {approval_id} not seen yet; {outcome} kept for when it is"}
+            return {"status": "handled", "summary": "approval.decided without approval_id; "
+                                                    "nothing changed"}
         aid = row["approval_id"]
 
         with self._lock(f"approval:{aid}"):
@@ -275,6 +307,31 @@ class Desk:
                 self.state.finish_approval(aid, "rejected")
             self.state.finish_decision(ticket_id, msg_key, "complete", result)
             return result
+
+    def check_stale_approvals(self, virtual_now) -> list[dict]:
+        """Backup for a lost approval.decided: ask team chat about every approval
+        still pending APPROVAL_POLL_MINUTES virtual minutes after it was requested."""
+        if not virtual_now or not self._polling.acquire(blocking=False):
+            return []
+        results = []
+        try:
+            for aid in self.state.stale_approvals(str(virtual_now), APPROVAL_POLL_MINUTES):
+                try:
+                    got = self.world.teamchat_get_approval(aid)
+                except Exception as e:  # unknown id, outage: try again after the next delivery
+                    log.warning("teamchat_get_approval %s failed: %s", aid, type(e).__name__)
+                    continue
+                got = got if isinstance(got, dict) else {}
+                nested = got.get("approval") if isinstance(got.get("approval"), dict) else {}
+                outcome = _outcome(got) or _outcome(nested)
+                if outcome:
+                    results.append(self.approval_decided(
+                        {"approval_id": aid, "decision": outcome, "event_id": f"poll:{aid}"}))
+        except ValueError as e:
+            log.warning("approval backup check skipped: %s", e)
+        finally:
+            self._polling.release()
+        return results
 
     # ------------------------------------------------------------ execution
     @staticmethod
@@ -376,6 +433,9 @@ def create_app(world=None, state: State | None = None, policy_version: str | Non
                                 status_code=503)
         log.info("delivery %s kind=%s -> %s: %s", rid, body.get("kind"), result["status"],
                  result["summary"])
+        if body.get("virtual_now"):  # approval backup, off the delivery's path
+            threading.Thread(target=desk.check_stale_approvals, args=(body["virtual_now"],),
+                             daemon=True).start()
         return JSONResponse({"request_id": rid, **result, "version": version})
 
     async def health(_):

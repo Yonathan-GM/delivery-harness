@@ -27,7 +27,7 @@ import urllib.request
 from datetime import datetime
 
 from .config import settings
-from .tools import TOOL_SPECS
+from .tools import TOOL_SPECS, WebhookRetryLater
 
 log = logging.getLogger("frontdoor.relay")
 
@@ -228,8 +228,13 @@ class Relay:
         except RelayError as e:
             log.warning("relay ack %s failed (%s); working on it anyway", mid, e)
 
+        unstored: dict = {}
+
         async def produce():
             reply = await self._work(item, kind, tool)
+            if reply.get("error", {}).get("code") == "temporarily_unavailable":
+                unstored["reply"] = reply  # not stored: a redelivery runs it again
+                return None
             return 200, "application/json", json.dumps(reply).encode()
 
         # The work is shielded: if the deadline comes first we reply with an error but
@@ -239,8 +244,8 @@ class Relay:
         work.add_done_callback(self._tasks.discard)
         budget = deadline - time.time() - REPLY_MARGIN_S
         try:
-            (_, _, body), repeated = await asyncio.wait_for(asyncio.shield(work), max(0.0, budget))
-            reply = json.loads(body)
+            answer, repeated = await asyncio.wait_for(asyncio.shield(work), max(0.0, budget))
+            reply = json.loads(answer[2]) if answer else unstored["reply"]
             outcome = ("repeat:" if repeated else "") + ("error" if "error" in reply else "output")
         except asyncio.TimeoutError:
             reply = {"error": {"code": "deadline_exceeded",
@@ -265,9 +270,23 @@ class Relay:
                 log.exception("relay tool %s crashed", tool)
                 return {"error": {"code": "internal_error", "message": type(e).__name__}}
         if kind == "webhook":
-            # Nothing here consumes world webhooks yet: acknowledge it (webhook_id logged).
-            log.info("relay webhook type=%s webhook_id=%s", str(item.get("type"))[:64],
-                     str(item.get("webhook_id"))[:128])
+            # World webhook {"type", "timestamp", "data"}: to the run's live app.
+            body = item.get("body")
+            if isinstance(body, str):
+                try:
+                    body = json.loads(body)
+                except json.JSONDecodeError:
+                    body = None
+            envelope = dict(body) if isinstance(body, dict) else {}
+            envelope.setdefault("type", item.get("type"))
+            webhook_id = str(item.get("webhook_id") or item.get("message_id"))
+            try:
+                await self.tools.world_webhook(item.get("run_id"), webhook_id, envelope)
+            except WebhookRetryLater:
+                return {"error": {"code": "temporarily_unavailable",
+                                  "message": "product not reachable; send again"}}
+            except ValueError as e:
+                return {"error": {"code": "invalid_params", "message": str(e)[:500]}}
             return {"output": {}}
         if kind == "probe":
             return {"output": await self._probe(item.get("request"))}

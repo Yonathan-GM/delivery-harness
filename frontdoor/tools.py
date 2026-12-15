@@ -9,6 +9,7 @@ from collections import defaultdict
 from typing import Awaitable, Callable
 
 from .config import settings
+from .once import Once
 from .router import NoLiveVersion, Router
 from .store import ORDER_STATES, Store
 
@@ -43,6 +44,14 @@ def deliver_output(request_id: str, result: dict) -> dict:
     }
 
 
+class WebhookRetryLater(Exception):
+    """A world webhook that could not be handled now (no live version, app error):
+    nothing is stored, so the world's next attempt is handled afresh."""
+
+
+WORLD_EVENTS = {"approval.decided", "refund.settled"}
+
+
 class Tools:
     def __init__(self, store: Store, router: Router, on_order: OrderHandler | None = None,
                  harnesses: list[str] | None = None, models: list[str] | None = None,
@@ -55,6 +64,7 @@ class Tools:
         self.harnesses = harnesses or ["claude-code"]
         self.models = models or []
         self._delivery_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self.once = Once(store)  # first answer per message id (HTTP, relay, world webhooks)
         self._background: set[asyncio.Task] = set()
 
     # ------------------------------------------------------------------
@@ -93,6 +103,49 @@ class Tools:
             return json.loads(row["answer"])
         return {"accepted": True, "product_id": str(row["product_id"]),
                 "message": "order accepted"}  # orders stored before answers were kept
+
+    async def world_webhook(self, run_id: str | None, webhook_id: str, envelope) -> dict:
+        """A world webhook ({"type", "timestamp", "data"}) for a run: passed to the
+        run's product's live version as a delivery of that kind. Each webhook-id is
+        handled once (the first answer is returned to repeats); approval ids are
+        deduped again by the app. Raises WebhookRetryLater when it should be retried."""
+        if isinstance(envelope, (str, bytes)):
+            try:
+                envelope = json.loads(envelope)
+            except json.JSONDecodeError as e:
+                raise ValueError("webhook body is not JSON") from e
+        if not isinstance(envelope, dict) or not webhook_id:
+            raise ValueError("webhook needs a webhook-id and a JSON object body")
+        kind = str(envelope.get("type") or "")
+
+        async def produce():
+            order = self.store.order_for_run(run_id) if run_id else None
+            if kind not in WORLD_EVENTS or not order:
+                log.info("world webhook %s type=%s: %s", webhook_id, kind or "?",
+                         "no product for this run" if kind in WORLD_EVENTS else "not used")
+                return 200, "application/json", json.dumps({"status": "ignored"}).encode()
+            data = envelope.get("data") if isinstance(envelope.get("data"), dict) else {}
+            args = {"product_id": order["product_id"], "request_id": f"webhook:{webhook_id}",
+                    "kind": kind, "virtual_now": envelope.get("timestamp"), "payload": data,
+                    "webhook_id": webhook_id}
+            try:
+                version, result = await self.router.forward(
+                    order["product_id"], args, max(5.0, settings.deliver_deadline - 5.0))
+            except NoLiveVersion:
+                return None
+            except Exception as e:
+                log.warning("world webhook %s to %s failed: %s", webhook_id, order["product_id"],
+                            type(e).__name__)
+                return None
+            out = deliver_output(args["request_id"], {**result, "served_by_version": version})
+            log.info("world webhook %s type=%s -> %s on %s", webhook_id, kind, out["status"],
+                     version)
+            return 200, "application/json", json.dumps(out).encode()
+
+        answer, _repeat = await self.once.run(f"world-webhook:{webhook_id}", produce)
+        if answer is None:
+            raise WebhookRetryLater(f"webhook {webhook_id} not handled yet")
+        return json.loads(answer[2])
 
     async def _run_order(self, order: dict, product_id: str) -> None:
         try:

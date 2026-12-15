@@ -13,10 +13,9 @@ from starlette.routing import Route
 
 from . import auth
 from .config import settings
-from .once import Once
 from .router import Router
 from .store import Store
-from .tools import TOOL_SPECS, OrderHandler, Tools
+from .tools import TOOL_SPECS, OrderHandler, Tools, WebhookRetryLater
 
 log = logging.getLogger("frontdoor")
 
@@ -44,7 +43,7 @@ def create_app(on_order: OrderHandler | None = None, store: Store | None = None,
     router = router or Router()
     tools = Tools(store, router, on_order, on_accept=on_accept)
     tool_names = {s["name"] for s in TOOL_SPECS}
-    once = Once(store)
+    once = tools.once
 
     if not secret:
         log.warning("SIMHOURS_SIGNING_SECRET is not set: running WITHOUT auth (dev mode)")
@@ -119,12 +118,42 @@ def create_app(on_order: OrderHandler | None = None, store: Store | None = None,
         reply = await handle_one(body)
         return JSONResponse(reply) if reply is not None else Response(status_code=202)
 
+    async def world_hook(request: Request) -> Response:
+        """World webhooks if a webhook_url is ever registered: POST /hooks/{run_id},
+        Standard Webhooks signed with that run's world.webhook_secret."""
+        run_id = request.path_params["run_id"]
+        raw = await request.body()
+        order = store.order_for_run(run_id)
+        world = (json.loads(order["payload"]).get("world") or {}) if order else {}
+        hook_secret = world.get("webhook_secret") if isinstance(world, dict) else None
+        if not order:
+            return JSONResponse({"error": "unknown run"}, status_code=404)
+        if not hook_secret:
+            log.warning("world webhook for run %s refused: no webhook_secret", run_id)
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        try:
+            auth.verify_webhook(hook_secret, request.headers.get("webhook-id"),
+                                request.headers.get("webhook-timestamp"),
+                                request.headers.get("webhook-signature"), raw,
+                                settings.signature_max_age)
+        except auth.AuthError as e:
+            log.warning("world webhook for run %s refused: %s", run_id, e)
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        try:
+            out = await tools.world_webhook(run_id, request.headers["webhook-id"], raw)
+        except WebhookRetryLater:
+            return JSONResponse({"error": "retry later"}, status_code=503)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        return JSONResponse(out)
+
     async def health(_request: Request) -> Response:
         return JSONResponse({"ok": True, "routes": router.snapshot()})
 
     app = Starlette(routes=[
         Route("/mcp", mcp, methods=["GET", "POST", "DELETE"]),
         Route("/health", health),
+        Route("/hooks/{run_id}", world_hook, methods=["POST"]),
     ])
     app.state.store, app.state.router, app.state.tools = store, router, tools
     # For the relay transport: same tools, same dedupe, same JSON-RPC answers, no HTTP auth.

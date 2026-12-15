@@ -105,6 +105,13 @@ class Store:
                                    (order["order_id"],)).fetchone()
             return dict(row), True
 
+    def order_for_run(self, run_id: str) -> dict | None:
+        """The run's new_product order (its product and world), else its latest order."""
+        row = self._db.execute(
+            "SELECT * FROM orders WHERE run_id=? ORDER BY kind='new_product' DESC, created_at "
+            "LIMIT 1", (run_id,)).fetchone()
+        return dict(row) if row else None
+
     def get_order(self, order_id: str) -> dict | None:
         row = self._db.execute("SELECT * FROM orders WHERE order_id=?", (order_id,)).fetchone()
         return dict(row) if row else None

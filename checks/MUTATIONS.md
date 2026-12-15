@@ -61,3 +61,13 @@ puts back one of the three failures the Sim Hours contract check reported.
 | 1 | A repeated order_id answers "order already received" (contract check: idempotent / different_answer) | tools.py:92 | before `if row.get("answer"):` add `if not created: return {..., "message": "order already received"}` | CAUGHT: `test_submit_order_and_repeat_give_the_exact_same_answer[http,relay]`, `test_submit_order_repeat_is_byte_identical_over_http_and_across_transports` |
 | 2 | order_status sends `release: null` before a release, and the stored release unchecked (contract check: output_schema) | tools.py:112 | the `if isinstance(release, dict): out["release"] = {...}` block -> `out["release"] = release` | CAUGHT: `test_order_status_without_release_omits_it[http,relay]`, `test_order_status_with_release_is_a_full_object_of_strings[http,relay]` |
 | 3 | deliver sends `served_by_version: null` when no version served it (contract check: output_schema) | tools.py:41 | `str(result.get("served_by_version") or "")` -> `result.get("served_by_version")` | CAUGHT: `test_deliver_to_a_product_not_live[http,relay]` |
+
+## 2026-12-15 - World webhooks and the approval backup poll
+
+Run with `uv run pytest -q tests/test_world_webhooks.py`, one bug at a time.
+
+| # | Bug planted | Where | Change | Caught by |
+|---|---|---|---|---|
+| 1 | An approval.decided that overtakes its request is lost | apps/halden/service.py:235 | `early = self.state.pop_early_decision(approval_id)` -> `early = None` | CAUGHT: `test_decision_before_the_request_is_kept_and_applied` |
+| 2 | The backup poll asks about approvals at once instead of after 25 virtual minutes | apps/halden/service.py:318 | `stale_approvals(str(virtual_now), APPROVAL_POLL_MINUTES)` -> `stale_approvals(str(virtual_now), 0)` | CAUGHT: `test_backup_poll_after_25_virtual_minutes` |
+| 3 | No dedupe on webhook-id: every copy of a world webhook reaches the app | frontdoor/tools.py:145 | `once.run(f"world-webhook:{webhook_id}", ...)` -> `once.run(f"world-webhook:{webhook_id}:{time.monotonic()}", ...)` | CAUGHT: `test_repeated_webhook_id_reaches_the_app_once`, `test_relay_webhook_item_goes_to_the_app_once`, `test_http_hook_is_signed_with_the_runs_webhook_secret` |

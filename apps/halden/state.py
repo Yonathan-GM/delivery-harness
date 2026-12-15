@@ -6,7 +6,11 @@ pending approvals, half-run decisions and the world calls already made.
 - decisions: one row per (ticket_id, msg_key). state in_progress -> complete |
   deferred. A decision is complete only after all its actions succeeded; a
   retry of an in_progress one resumes it.
-- approvals: pending -> executing -> done | rejected. Held actions live here.
+- approvals: pending -> executing -> done | rejected. Held actions live here,
+  with the virtual time the approval was requested (for the backup poll).
+- early_decisions: an approval.decided that arrived before its approval was
+  saved (webhooks can be reordered); applied as soon as the approval exists.
+- settlements: refund.settled events (refund_id -> order, amount, status).
 - done_actions: idempotency_key -> world result. Finished calls are never re-sent.
 - policy_changes: (effective_at virtual time, policy_version). Written by the
   factory when a change order arrives; every version picks a ticket's policy
@@ -24,7 +28,7 @@ import os
 import sqlite3
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS decisions (
@@ -76,6 +80,21 @@ CREATE TABLE IF NOT EXISTS model_calls (
   latency_ms        INTEGER NOT NULL,
   outcome           TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS early_decisions (
+  approval_id TEXT PRIMARY KEY,
+  outcome     TEXT NOT NULL,
+  event_id    TEXT,
+  at          REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settlements (
+  refund_id    TEXT PRIMARY KEY,
+  order_id     TEXT,
+  amount_cents INTEGER,
+  status       TEXT,
+  event_id     TEXT,
+  settled_at   TEXT,
+  at           REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS done_actions (
   idempotency_key TEXT PRIMARY KEY,
   tool            TEXT NOT NULL,
@@ -112,6 +131,9 @@ class State:
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA busy_timeout=10000")
         self._db.executescript(SCHEMA)
+        cols = {r[1] for r in self._db.execute("PRAGMA table_info(approvals)")}
+        if "requested_at" not in cols:  # added with the approval backup poll
+            self._db.execute("ALTER TABLE approvals ADD COLUMN requested_at TEXT")
         self._lock = threading.Lock()
 
     def _one(self, sql: str, args=()) -> dict | None:
@@ -153,10 +175,44 @@ class State:
                    (state, json.dumps(result), time.time(), ticket_id, msg_key))
 
     # ---- approvals
-    def save_approval(self, approval_id: str, ticket_id: str, msg_key: str, held: list) -> None:
+    def save_approval(self, approval_id: str, ticket_id: str, msg_key: str, held: list,
+                      requested_at: str | None = None) -> None:
+        """requested_at: the virtual time the approval was requested."""
         self._exec("INSERT OR IGNORE INTO approvals (approval_id, ticket_id, msg_key, held, "
-                   "state, updated_at) VALUES (?,?,?,?,?,?)",
-                   (approval_id, ticket_id, msg_key, json.dumps(held), "pending", time.time()))
+                   "state, updated_at, requested_at) VALUES (?,?,?,?,?,?,?)",
+                   (approval_id, ticket_id, msg_key, json.dumps(held), "pending", time.time(),
+                    to_utc_iso(requested_at) if requested_at else None))
+
+    def stale_approvals(self, virtual_now: str, minutes: int) -> list[str]:
+        """Pending approvals requested at least `minutes` virtual minutes ago."""
+        cutoff = (datetime.fromisoformat(to_utc_iso(virtual_now)) - timedelta(minutes=minutes))
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT approval_id FROM approvals WHERE state='pending' AND requested_at "
+                "IS NOT NULL AND requested_at<=? ORDER BY requested_at",
+                (cutoff.isoformat(timespec="microseconds"),)).fetchall()
+        return [r["approval_id"] for r in rows]
+
+    def save_early_decision(self, approval_id: str, outcome: str, event_id: str | None) -> None:
+        self._exec("INSERT OR IGNORE INTO early_decisions VALUES (?,?,?,?)",
+                   (approval_id, outcome, event_id, time.time()))
+
+    def pop_early_decision(self, approval_id: str) -> dict | None:
+        row = self._one("SELECT * FROM early_decisions WHERE approval_id=?", (approval_id,))
+        if row:
+            self._exec("DELETE FROM early_decisions WHERE approval_id=?", (approval_id,))
+        return row
+
+    def record_settlement(self, refund_id: str, order_id, amount_cents, status, event_id,
+                          settled_at) -> bool:
+        """True the first time a refund_id is recorded."""
+        return self._exec("INSERT OR IGNORE INTO settlements VALUES (?,?,?,?,?,?,?)",
+                          (refund_id, order_id, amount_cents, status, event_id, settled_at,
+                           time.time())) == 1
+
+    def settlements(self) -> list[dict]:
+        with self._lock:
+            return [dict(r) for r in self._db.execute("SELECT * FROM settlements ORDER BY at")]
 
     def get_approval(self, approval_id: str) -> dict | None:
         row = self._one("SELECT * FROM approvals WHERE approval_id=?", (approval_id,))
