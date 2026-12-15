@@ -33,8 +33,8 @@ from .models import (LINE_KEYED_KINDS, MONEY_KINDS, Action, CustomerHistory, Dec
 from .policy import POLICIES, PolicyConfig, decide, matches_order
 from .reader import Reader, get_reader
 from .state import State
-from .world import (HttpWorld, RetryingWorld, WorldRefused, count_returns, to_order,
-                    to_ticket)
+from .world import (HttpWorld, RetryingWorld, WorldRefused, count_returns, send_refund,
+                    to_order, to_ticket)
 
 log = logging.getLogger("halden")
 
@@ -285,9 +285,12 @@ class Desk:
         w, p = self.world, a.params
         reason = ", ".join(a.rules)
         if a.kind == "refund":
-            return "payments_refund", w.payments_refund(
-                order_id, a.line_id, a.amount_cents, key,
-                shipping_cents=p.get("shipping_cents", 0), reason=reason)
+            shipping = p.get("shipping_cents", 0)
+            item = p.get("item_cents", a.amount_cents - shipping)
+            if item + shipping != a.amount_cents:
+                raise ValueError(f"refund parts do not add up for {ticket_id}")
+            return "payments_refund", send_refund(w, order_id, a.line_id, item, shipping, key,
+                                                  reason=reason)
         if a.kind == "credit":
             return "payments_credit", w.payments_credit(order_id, a.line_id, a.amount_cents, key,
                                                         reason=reason)

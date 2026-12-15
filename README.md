@@ -55,8 +55,14 @@ complete only after all of its actions succeeded (a crash part-way is resumed by
 - Worn and not defective -> declined. R8 applies whenever the order's gift flag is set.
 - Approval rejected -> internal note and hand to a person; no money, no customer reply.
 - In the R2 window, a customer who already chose credit or exchange gets it; otherwise both are offered.
-- The R11 return count excludes the current ticket. Exchanges carry a paid label (no money deducted).
+- R11 injury/safety and legal threats are checked before R9 (no order needed); open disputes and the
+  return count need the order. The R11 return count excludes the current ticket. Exchanges carry a paid label (no money deducted).
 - The V2 10% late-credit bonus is added after the R6 cap (the brief's $167.20 on a $160 item).
+
+**To confirm when the scenario opens:** how `payments_refund` takes the R5 shipping refund on a
+Halden error. The policy keeps it as its own amount (`item_cents` + `shipping_cents`); today
+`world.send_refund` sends one call for both with `shipping_cents` set. If the service wants a separate
+call, change only `send_refund` (key `<refund key>:shipping`).
 
 **Next steps:** `LLMReader` (OpenAI-compatible `READER_BASE_URL`/`READER_API_KEY`/`READER_MODEL`, returns
 the same `Facts`, falls back to the keyword reader) is a stub. `HttpWorld` argument names follow the

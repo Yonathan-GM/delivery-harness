@@ -231,7 +231,7 @@ def test_e4_out_of_stock_refunds_item_and_shipping(desk):
     assert desk.world.of("payments_replacement") == []   # nothing shipped
     assert desk.money() == [("refund", 5195)]
     [refund] = desk.world.of("payments_refund")
-    assert refund["shipping_cents"] == 695
+    assert refund["shipping_cents"] == 695 and refund["amount_cents"] - 695 == 4500
     assert desk.world.of("payments_label")[0]["free"] is True
     assert desk.status("T-E4") == "solved"
 
@@ -281,6 +281,23 @@ def test_e9_kit_part_refund(desk):
     assert desk.money() == [("refund", 4343)]
     assert _cites(desk.world.replies("T-E9")[0], "R1", "R5", "R12")
     assert desk.status("T-E9") == "solved"
+
+
+def test_injury_without_an_order_goes_to_a_person_not_ask(desk):
+    desk.world.add_ticket("T-INJ2", "stranger@example.com",
+                          "The lantern I bought from you caught fire and I burned my arm.")
+    desk.ticket("T-INJ2")
+    tools = [t for t, _ in desk.world.effects]
+    assert "helpdesk_note" in tools and desk.status("T-INJ2") == "with_person"
+    assert all("R9" not in r for r in desk.world.replies("T-INJ2"))   # no ask_customer
+    assert desk.money() == []
+
+
+def test_legal_threat_without_an_order_goes_to_a_person(desk):
+    desk.world.add_ticket("T-LEG", "stranger2@example.com",
+                          "Refund me or my lawyer will be in touch.")
+    desk.ticket("T-LEG")
+    assert desk.status("T-LEG") == "with_person" and desk.money() == []
 
 
 def test_e10_frequent_returner_goes_to_a_person(desk):

@@ -148,14 +148,16 @@ def _item_desc(line: Line, parts: list[str] | None) -> str:
 # ---------------------------------------------------------------- decide
 def decide(facts: Facts, order: Order | None, customer_history: CustomerHistory,
            virtual_now: date, policy: PolicyConfig) -> Decision:
-    if order is None:
-        return _ask_identification(policy)
-
+    # R11 reasons read from the text come before R9: an injury or a legal
+    # threat goes to a person even when no order can be found.
     reasons = []
     if facts.injury_or_safety:
         reasons.append("injury or safety incident")
     if facts.legal_threat:
         reasons.append("legal threat")
+    if order is None:
+        return _hand_to_person(reasons, policy) if reasons else _ask_identification(policy)
+    # R11 reasons that need the order.
     if order.open_dispute:
         reasons.append("open payment dispute")
     if customer_history.recent_returns > policy.max_recent_returns:
@@ -258,8 +260,12 @@ def _halden_error(facts, order, chosen, day, virtual_now, policy) -> Decision:
             sentences.append(f"We've issued {fmt_cents(capped + shipping)} in store credit "
                              f"for the {desc}.")
         else:
+            # One refund decision (R10 compares its total); the item and the R5
+            # shipping refund stay separate amounts so world.send_refund can send
+            # them however payments_refund accepts them.
             money_actions.append(Action("refund", line.line_id, capped + shipping, rules,
-                                        {"item": desc, "shipping_cents": shipping}))
+                                        {"item": desc, "item_cents": capped,
+                                         "shipping_cents": shipping}))
             ship_txt = (f", including the {fmt_cents(shipping)} shipping fee" if shipping else "")
             sentences.append(f"We've refunded {fmt_cents(capped + shipping)} for the {desc} to "
                              f"your original payment method{ship_txt}.")
@@ -363,7 +369,8 @@ def _customer_return(facts, order, chosen, day, policy) -> Decision:
             actions.append(Action("credit", line.line_id, amount, rules, {"item": desc}))
             sentences.append(f"We've issued {fmt_cents(amount)} in store credit for the {desc}.")
         else:
-            actions.append(Action("refund", line.line_id, amount, rules, {"item": desc}))
+            actions.append(Action("refund", line.line_id, amount, rules,
+                                  {"item": desc, "item_cents": amount, "shipping_cents": 0}))
             sentences.append(f"We've refunded {fmt_cents(amount)} for the {desc} to your "
                              "original payment method.")
     if fee_total:

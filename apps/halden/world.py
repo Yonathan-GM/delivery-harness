@@ -162,6 +162,23 @@ def order_list(raw: Any) -> list[dict]:
     return []
 
 
+# ---------------------------------------------------------------- refunds
+def send_refund(world, order_id: str, line_id: str, item_cents: int, shipping_cents: int,
+                idempotency_key: str, reason: str = "") -> dict:
+    """The one place that decides how an item refund plus an R5 shipping refund
+    reach payments_refund.
+
+    For now: one call for item + shipping, with shipping_cents naming the
+    shipping part. TO CONFIRM when the scenario opens: if payments_refund takes
+    shipping as a separate call, send the shipping part as its own refund here
+    with the key f"{idempotency_key}:shipping" (still deterministic).
+    """
+    if not isinstance(item_cents, int) or not isinstance(shipping_cents, int):
+        raise TypeError("refund amounts must be int cents")
+    return world.payments_refund(order_id, line_id, item_cents + shipping_cents,
+                                 idempotency_key, shipping_cents=shipping_cents, reason=reason)
+
+
 # ---------------------------------------------------------------- retry wrapper
 class RetryingWorld:
     """Retries ServiceUnavailable with exponential backoff, for any World."""
