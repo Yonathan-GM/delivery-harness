@@ -3,7 +3,6 @@
 Written directly on Starlette instead of an SDK so the raw request body is
 available for the signature check and every step is visible.
 """
-import asyncio
 import json
 import logging
 
@@ -14,6 +13,7 @@ from starlette.routing import Route
 
 from . import auth
 from .config import settings
+from .once import Once
 from .router import Router
 from .store import Store
 from .tools import TOOL_SPECS, OrderHandler, Tools
@@ -44,8 +44,7 @@ def create_app(on_order: OrderHandler | None = None, store: Store | None = None,
     router = router or Router()
     tools = Tools(store, router, on_order, on_accept=on_accept)
     tool_names = {s["name"] for s in TOOL_SPECS}
-    # webhook-id -> event set once the first copy of that message has been answered
-    in_flight: dict[str, asyncio.Event] = {}
+    once = Once(store)
 
     if not secret:
         log.warning("SIMHOURS_SIGNING_SECRET is not set: running WITHOUT auth (dev mode)")
@@ -97,25 +96,14 @@ def create_app(on_order: OrderHandler | None = None, store: Store | None = None,
             return await answer(raw)
         # A repeated webhook-id gets the exact first response; the tools do not run again.
         # Copies arriving while the first is still running wait for it.
-        while True:
-            saved = store.get_webhook_response(webhook_id)
-            if saved:
-                log.info("repeated webhook-id: returning the stored response")
-                return Response(saved["body"], status_code=saved["status"],
-                                media_type=saved["media_type"])
-            event = in_flight.get(webhook_id)
-            if event is None:
-                break
-            await event.wait()  # first copy done (or crashed: then the loop runs it here)
-        event = in_flight[webhook_id] = asyncio.Event()
-        try:
+        async def produce():
             response = await answer(raw)
-            store.save_webhook_response(webhook_id, response.status_code,
-                                        response.media_type, bytes(response.body))
-            return response
-        finally:
-            del in_flight[webhook_id]
-            event.set()
+            return response.status_code, response.media_type, bytes(response.body)
+
+        (status, media_type, body), repeated = await once.run(webhook_id, produce)
+        if repeated:
+            log.info("repeated webhook-id: returning the stored response")
+        return Response(body, status_code=status, media_type=media_type)
 
     async def answer(raw: bytes) -> Response:
         try:
@@ -136,4 +124,6 @@ def create_app(on_order: OrderHandler | None = None, store: Store | None = None,
         Route("/health", health),
     ])
     app.state.store, app.state.router, app.state.tools = store, router, tools
+    # For the relay transport: same tools, same dedupe, same JSON-RPC answers, no HTTP auth.
+    app.state.once, app.state.answer, app.state.health = once, answer, health
     return app

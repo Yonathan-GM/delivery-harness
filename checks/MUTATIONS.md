@@ -36,3 +36,17 @@ Retry-wait cap (`READER_MAX_RETRY_WAIT_S`, default 5 s), added the same day:
 Note: when the cap was added, bug 1 would have been hidden by it (an 85 s wait
 is refused by the cap alone), so `test_retry_after_too_long_moves_to_next_provider`
 now sets `max_retry_wait=100` to keep testing the window.
+
+## 2026-12-15 - Relay transport (`frontdoor/relay.py`)
+
+Run with `uv run pytest -q tests/test_relay.py` (fake relay MCP server), one bug at a time.
+
+| # | Bug planted | Where | Change | Caught by |
+|---|---|---|---|---|
+| 1 | Items are handled one after another (a slow deliver blocks the rest) | relay.py:193 | `task = asyncio.create_task(self._handle_and_release(item))` -> `await self._handle_and_release(item); continue` | CAUGHT: `test_deliver_answered_before_deadline_while_slow_item_runs` |
+| 2 | No dedupe: every copy of a message_id runs the tool | relay.py:237 | `self.once.run(f"relay:{mid}", produce)` -> `self.once.run(f"relay:{mid}:{time.monotonic()}", produce)` | CAUGHT: `test_submit_order_dispatched_once_when_item_comes_twice` |
+| 3 | The loop gives up after the first relay error | relay.py:199 | `await asyncio.sleep(delay)` -> `await asyncio.sleep(delay); return` | CAUGHT: `test_reconnects_after_relay_drops` |
+
+Bug 2 was first planted as a call to an undefined helper; that crashed every item
+and failed `test_describe_answered` for the wrong reason, so it was planted again
+as above.

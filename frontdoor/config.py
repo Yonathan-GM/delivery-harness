@@ -8,7 +8,13 @@ class Settings:
     # Signing secret shown once by Sim Hours ("whsec_..." or raw). SIMHOURS_SECRET is an
     # alias. Empty = dev mode (no auth check).
     secret: str = field(default_factory=lambda: os.environ.get("SIMHOURS_SIGNING_SECRET")
-                        or os.environ.get("SIMHOURS_SECRET", ""))
+                        or os.environ.get("SIMHOURS_SECRET", ""), repr=False)
+    # Relay transport (no public address): the front door connects out to Sim Hours.
+    # Set SIMHOURS_RELAY_KEY to start it; the key is never logged.
+    relay_url: str = field(default_factory=lambda: os.environ.get("SIMHOURS_RELAY_URL")
+                           or "https://simhours.10academy.org/api/mcp/relay")
+    relay_key: str = field(default_factory=lambda: os.environ.get("SIMHOURS_RELAY_KEY", ""),
+                           repr=False)
     # How old a signed call may be before we refuse it (seconds).
     signature_max_age: int = int(os.environ.get("SIGNATURE_MAX_AGE", "300"))
     port: int = int(os.environ.get("PORT", "8080"))

@@ -1,7 +1,8 @@
 """Start the front door: python -m frontdoor  (serves on $PORT).
 
 Wires the factory in as the on_order handler and, at startup, restarts the
-live version of every product recorded in the store.
+live version of every product recorded in the store. With SIMHOURS_RELAY_KEY set
+it also runs the relay loop (frontdoor/relay.py) next to the HTTP server.
 """
 import asyncio
 import contextlib
@@ -40,9 +41,19 @@ def main() -> None:
     async def lifespan(_app):
         # Restart recovery: start each product's live version again and route to it.
         await factory.recover()
+        relay_task = None
+        if settings.relay_key:  # no public address: also take Sim Hours' calls over the relay
+            from .relay import Relay, RelayClient
+            relay = Relay(RelayClient(settings.relay_url, settings.relay_key), app)
+            relay_task = asyncio.create_task(relay.run())
+            logging.getLogger("frontdoor").info("relay transport on (%s)", settings.relay_url)
         try:
             yield
         finally:
+            if relay_task:
+                relay_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await relay_task
             await asyncio.to_thread(factory.deployer.stop_all)
 
     app.router.lifespan_context = lifespan

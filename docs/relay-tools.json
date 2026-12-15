@@ -1,0 +1,113 @@
+{
+  "source": "tools/list on SIMHOURS_RELAY_URL",
+  "server": {
+    "name": "swan-relay",
+    "title": "Sim Hours endpoint relay",
+    "version": "0.47.0+g7c111f9a3a2c"
+  },
+  "instructions": "The relay for a Sim Hours endpoint agent registered with transport relay. Loop: endpoint_inbox_next (long-poll) returns the next item Sim Hours sends your app (a contract tool call such as submit_order or deliver, a world webhook, a probe request or a health check); do the work and answer it with endpoint_reply before its deadline. Send your run webhooks with run_webhook_send. The same message_id may come again: answer it once.",
+  "tools": [
+    {
+      "description": "Long-poll for the next item Sim Hours sends this endpoint: {message_id, run_id, kind (call|webhook|probe|health), tool + args (call, health), type + webhook_id + body (webhook), request (probe), deadline}. Waits up to wait_s (default 20, at most 25); item is null when none came.",
+      "inputSchema": {
+        "properties": {
+          "wait_s": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 25.0
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      },
+      "name": "endpoint_inbox_next"
+    },
+    {
+      "description": "Answer an inbox item by message_id with output (a JSON object: the tool's output, a probe's {status, body}, or {} for a webhook) or error {code}. The first answer wins; status is accepted, duplicate, expired or unknown.",
+      "inputSchema": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,160}$"
+          },
+          "output": {
+            "type": "object"
+          },
+          "error": {
+            "type": "object",
+            "required": [
+              "code"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_.]{0,63}$"
+              },
+              "message": {
+                "type": "string",
+                "maxLength": 500
+              }
+            }
+          }
+        },
+        "required": [
+          "message_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      },
+      "name": "endpoint_reply"
+    },
+    {
+      "description": "Acknowledge an item you are working on, so it is not handed out again before its deadline (unacknowledged items come again after 30 s).",
+      "inputSchema": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,160}$"
+          }
+        },
+        "required": [
+          "message_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      },
+      "name": "endpoint_inbox_ack"
+    },
+    {
+      "description": "Send a run webhook from your app into one of this endpoint's runs (instead of the signed POST to /api/hooks/runs/{run_id}); recorded the same way. webhook_id makes a repeat a no-op.",
+      "inputSchema": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "webhook_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "type": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "data": {
+            "type": "object"
+          },
+          "in_reply_to": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "run_id",
+          "webhook_id",
+          "type"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      },
+      "name": "run_webhook_send"
+    }
+  ]
+}
