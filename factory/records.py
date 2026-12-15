@@ -14,7 +14,7 @@ from . import REPO
 
 # Paths the factory itself writes during a run. The gate's clean-tree check
 # ignores them; any other uncommitted change blocks a release.
-RECORD_PATHS = ("RELEASES.md", "ledger/", "deliveries/", "conversations/")
+RECORD_PATHS = ("RELEASES.md", "ledger/", "deliveries/", "conversations/", "mold/")
 
 RELEASES_HEADER = (
     "# Releases\n\n"

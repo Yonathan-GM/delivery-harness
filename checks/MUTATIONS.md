@@ -71,3 +71,16 @@ Run with `uv run pytest -q tests/test_world_webhooks.py`, one bug at a time.
 | 1 | An approval.decided that overtakes its request is lost | apps/halden/service.py:235 | `early = self.state.pop_early_decision(approval_id)` -> `early = None` | CAUGHT: `test_decision_before_the_request_is_kept_and_applied` |
 | 2 | The backup poll asks about approvals at once instead of after 25 virtual minutes | apps/halden/service.py:318 | `stale_approvals(str(virtual_now), APPROVAL_POLL_MINUTES)` -> `stale_approvals(str(virtual_now), 0)` | CAUGHT: `test_backup_poll_after_25_virtual_minutes` |
 | 3 | No dedupe on webhook-id: every copy of a world webhook reaches the app | frontdoor/tools.py:145 | `once.run(f"world-webhook:{webhook_id}", ...)` -> `once.run(f"world-webhook:{webhook_id}:{time.monotonic()}", ...)` | CAUGHT: `test_repeated_webhook_id_reaches_the_app_once`, `test_relay_webhook_item_goes_to_the_app_once`, `test_http_hook_is_signed_with_the_runs_webhook_secret` |
+
+## 2026-12-15 - Discovery and the mold (`factory/discovery.py`)
+
+Run with `uv run pytest -q tests/test_discovery.py`, one bug at a time.
+
+| # | Bug planted | Where | Change | Caught by |
+|---|---|---|---|---|
+| 1 | An answer stating a different number counts as confirming ours (disagreements silently ignored) | discovery.py:211 | `return ("confirmed" if check.expected in heard else "disagreement"), heard` -> `return "confirmed", heard` | CAUGHT: `test_mold_marks_confirmed_defaults_and_flags_disagreements`, `test_mold_yaml_is_written`, `test_factory_discover_writes_records_and_skips_synthetic_worlds` |
+| 2 | `view` is not called before asking | discovery.py:269 | `view = self.client.view()` -> `view = {}` | CAUGHT: `test_view_first_then_every_question_logged` |
+
+Bug 1 was first planted with a replacement that matched two lines; it was refused,
+nothing changed and the run (9 passed) proved nothing, so it was planted again on
+the number branch only.

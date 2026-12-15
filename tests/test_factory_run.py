@@ -61,7 +61,11 @@ def serve(app, port):
     raise RuntimeError("server did not start")
 
 
-FACTORY_TOOLS = {"mark_build_complete", "report_change_live"}
+FACTORY_TOOLS = {"mark_build_complete", "report_change_live", "view", "ask_person"}
+PEOPLE = [{"id": "rosa", "display_name": "Rosa Lind", "role": "Owner"},
+          {"id": "tomas", "display_name": "Tomás Ruiz", "role": "Returns lead"},
+          {"id": "ivy", "display_name": "Ivy Chen", "role": "Finance"},
+          {"id": "sam", "display_name": "Sam Okoro", "role": "IT"}]
 
 
 def fake_world_mcp(world: FakeWorld, factory_calls: list):
@@ -88,6 +92,12 @@ def fake_world_mcp(world: FakeWorld, factory_calls: list):
         need = FACTORY_TOKEN if name in FACTORY_TOOLS else APP_TOKEN
         if token != f"Bearer {need}":
             return JSONResponse({**reply, "result": result({"error": "wrong token"}, True)})
+        if name == "view":
+            return JSONResponse({**reply, "result": result({"brief": "Halden Trail",
+                                                            "people": PEOPLE, "phase": 1})})
+        if name == "ask_person":
+            return JSONResponse({**reply, "result": result(
+                {"answer": "We follow the returns policy page as written."})})
         if name in FACTORY_TOOLS:
             factory_calls.append((name, args))
             return JSONResponse({**reply, "result": result({"ok": True})})

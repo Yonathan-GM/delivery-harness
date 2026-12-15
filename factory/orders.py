@@ -27,6 +27,7 @@ from frontdoor.config import settings
 
 from . import REPO
 from .deployer import Deployer
+from .discovery import Discovery
 from .gate import Gate, commit_sha
 from .mcp import factory_world
 from .records import Records
@@ -113,10 +114,27 @@ class Factory:
             raise OrderFailed(result.note)
         return commit
 
-    async def discover(self, order: dict, product_id: str) -> str:
-        """Hook: ask the client's people (ask_person) and build a mold. Halden is
-        fully described in docs/brief.md, so discovery is skipped for it."""
-        return "skipped: Halden Trail is the brief's worked example"
+    async def discover(self, order: dict, product_id: str) -> tuple[str, str]:
+        """view + ask_person (rosa, tomas, ivy, sam) -> conversations/<run_id>.jsonl and
+        mold/halden.yaml (factory/discovery.py). Returns (outcome, note) for the
+        ledger. Never fails the order: the policy constants stay as coded."""
+        world = order.get("world") or {}
+        if not world_url_ok(world.get("mcp_url")):
+            return "skipped", "world mcp_url is not https://"
+        run_id = str(order.get("run_id") or order["order_id"])
+        discovery = Discovery(
+            client=self.world_client(world["mcp_url"], world.get("factory_token", "")),
+            conversations=self.records.root / "conversations" / f"{run_id}.jsonl",
+            mold_path=self.records.root / "mold" / "halden.yaml",
+            run_id=run_id, order_id=order["order_id"])
+        try:
+            s = await asyncio.to_thread(discovery.run)
+        except Exception as e:
+            log.exception("discovery for %s failed", order["order_id"])
+            return "failed", f"discovery error: {type(e).__name__}"
+        note = (f"asked {s['asked']} ({s['answered']} answered); mold: {s['confirmed']} "
+                f"confirmed, {s['defaults']} defaults, {s['disagreements']} disagreements")
+        return ("flagged" if s["disagreements"] else "done"), note
 
     async def accept(self, order: dict, product_id: str) -> None:
         """Runs inside submit_order, before it answers: a change order takes
@@ -183,8 +201,8 @@ class Factory:
 
         self._set(oid, "discovering", "discover")
         t0 = time.monotonic()
-        note = await self.discover(order, product_id)
-        self._stage(order, product_id, "discover", t0, "skipped", note=note)
+        outcome, note = await self.discover(order, product_id)
+        self._stage(order, product_id, "discover", t0, outcome, note=note)
 
         self._set(oid, "building", "build")
         t0 = time.monotonic()
