@@ -1,0 +1,26 @@
+"""Settings read from the environment (.env is loaded by the start script)."""
+import os
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class Settings:
+    # Registration secret shown once by Sim Hours. Empty = dev mode (no auth check).
+    secret: str = field(default_factory=lambda: os.environ.get("SIMHOURS_SECRET", ""))
+    # How old a signed call may be before we refuse it (seconds).
+    signature_max_age: int = int(os.environ.get("SIGNATURE_MAX_AGE", "300"))
+    port: int = int(os.environ.get("PORT", "8080"))
+    workdir: str = os.environ.get("SIMHOURS_WORKDIR", os.path.abspath("./work"))
+    harness_name: str = os.environ.get("HARNESS_NAME", "trp2-delivery-harness")
+    harness_version: str = os.environ.get("HARNESS_VERSION", "0.1.0")
+    repo_url: str = os.environ.get("HARNESS_REPO_URL", "")
+    # Default deliver deadline in seconds (scenario may override; Halden is 120 s).
+    deliver_deadline: float = float(os.environ.get("DELIVER_DEADLINE", "60"))
+
+    @property
+    def db_path(self) -> str:
+        os.makedirs(self.workdir, exist_ok=True)
+        return os.path.join(self.workdir, "frontdoor.sqlite3")
+
+
+settings = Settings()

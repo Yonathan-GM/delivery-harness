@@ -1,0 +1,16 @@
+[project]
+name = "trp2-delivery-harness"
+version = "0.1.0"
+description = "TRP2 Week 2 delivery harness: Factory contract v1 front door, factory and apps"
+requires-python = ">=3.11"
+dependencies = [
+  "starlette>=0.40",
+  "uvicorn>=0.30",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
