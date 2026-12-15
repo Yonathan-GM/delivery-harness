@@ -1,0 +1,1 @@
+{"ts": "2026-12-15T12:34:54+00:00", "run_id": "check-run_id", "order_id": "check-order_id", "product": "check-client-name-c68cad", "stage": "analyse", "harness": "factory", "model": null, "tokens": null, "cost_usd": null, "seconds": 0.0, "outcome": "failed", "commit": null, "note": "no builder for this client yet"}

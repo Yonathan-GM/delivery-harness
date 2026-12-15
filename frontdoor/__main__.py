@@ -12,6 +12,21 @@ import os
 import uvicorn
 
 
+def parse_dotenv_value(raw: str) -> str:
+    """A .env value: quoted ("..." or '...') is taken as written up to the closing
+    quote; unquoted is cut at an inline comment (whitespace then #) and stripped."""
+    v = raw.strip()
+    if v[:1] in ("'", '"'):
+        end = v.find(v[0], 1)
+        return v[1:end] if end > 0 else v[1:]
+    if v.startswith("#"):
+        return ""  # KEY=   # only a comment
+    for i, ch in enumerate(v):
+        if ch == "#" and v[i - 1] in " \t":
+            return v[:i].rstrip()
+    return v
+
+
 def _load_dotenv(path: str = ".env") -> None:
     if not os.path.exists(path):
         return
@@ -19,7 +34,7 @@ def _load_dotenv(path: str = ".env") -> None:
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             k, v = line.split("=", 1)
-            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+            os.environ.setdefault(k.strip(), parse_dotenv_value(v))
 
 
 def main() -> None:
