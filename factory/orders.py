@@ -29,7 +29,7 @@ from . import REPO
 from .deployer import Deployer
 from .discovery import Discovery
 from .gate import Gate, commit_sha
-from .mcp import factory_world
+from .mcp import factory_world, release_record
 from .records import Records
 
 log = logging.getLogger("factory")
@@ -229,10 +229,9 @@ class Factory:
         self._stage(order, product_id, "deploy", t0, "live", commit,
                     note=f"{version} policy {policy} pid {run.proc.pid}")
 
-        release = {"product_id": product_id, "version": version, "repo_url": self.repo_url,
-                   "commit_sha": commit,
-                   "notes": f"Halden Trail refund desk {version}, returns policy {policy}; "
-                            f"gate: checks passed"}
+        release = release_record(product_id, version, commit, self.repo_url,
+                                 f"Halden Trail refund desk {version}, returns policy {policy}; "
+                                 f"gate: checks passed")
         t0 = time.monotonic()
         if world_url_ok(world["mcp_url"]):
             client = self.world_client(world["mcp_url"], world.get("factory_token", ""))
@@ -309,9 +308,8 @@ class Factory:
                              virtual_now=effective_at, run_id=order.get("run_id"),
                              order_id=oid, kind="change")
         self._set(oid, "live", "live", note=f"{version} live (was {old})",
-                  release={"product_id": product_id, "version": version,
-                           "repo_url": self.repo_url, "commit_sha": commit,
-                           "notes": f"change: policy {policy}"})
+                  release=release_record(product_id, version, commit, self.repo_url,
+                                         f"change: policy {policy}"))
 
         # 4. Retire the old version once nothing is in flight on it.
         if old and old != version:

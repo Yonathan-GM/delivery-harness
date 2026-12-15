@@ -238,6 +238,9 @@ def _full_run(run: Run):
     [(name, args)] = run.factory_calls
     assert name == "mark_build_complete" and args["order_id"] == "ord-1"
     assert args["release"]["product_id"] == pid and args["release"]["commit_sha"] == head
+    # The guide: product_id explicit, no webhook_url or endpoints over the relay.
+    assert set(args) == {"order_id", "release"}
+    assert set(args["release"]) == {"product_id", "version", "repo_url", "commit_sha", "notes"}
 
     # Before the change: v1.
     e1 = run.deliver(pid, "ticket.created", {"ticket_id": "T-E1"}, "2026-12-14T09:00:00Z")
