@@ -34,8 +34,8 @@ from .models import (LINE_KEYED_KINDS, MONEY_KINDS, Action, CustomerHistory, Dec
 from .policy import POLICIES, PolicyConfig, decide, matches_order
 from .reader import Reader, get_reader, reading_window
 from .state import State
-from .world import (HttpWorld, RetryingWorld, WorldRefused, count_returns, send_refund,
-                    to_order, to_ticket)
+from .world import (HttpWorld, RetryingWorld, WorldNotAllowed, WorldRefused, count_returns,
+                    send_refund, to_order, to_ticket)
 
 log = logging.getLogger("halden")
 
@@ -117,11 +117,12 @@ class Desk:
 
             policy = self._policy_for_ticket(ticket_id, virtual_now)
             facts = self.reader.read(ticket, deadline=read_by)
-            order = self._resolve_order(ticket, facts)
+            order = self._resolve_order(ticket, facts, payload.get("order_id"))
             history = CustomerHistory()
             if order:
+                customer = order.customer_id or order.customer_email or ticket.customer_id
                 history = CustomerHistory(count_returns(self.world.helpdesk_customer_returns(
-                    order.customer_email, policy.recent_days)))
+                    customer, policy.recent_days)))
             decision = decide(facts, order, history, today, policy)
             inputs = {"facts": facts.to_dict(), "order": order.to_dict() if order else None,
                       "history": history.recent_returns, "virtual_now": today.isoformat(),
@@ -152,16 +153,20 @@ class Desk:
             return self.policy
         return POLICIES[name]
 
-    def _resolve_order(self, ticket, facts: Facts) -> Order | None:
-        """R9: an order number, or an email that matches an order."""
-        for number in facts.order_numbers:
+    def _resolve_order(self, ticket, facts: Facts, payload_order_id=None) -> Order | None:
+        """R9: the order the world names (ticket.created's order_id, then the help
+        desk's own order on the ticket), else an order number from the text, else
+        the customer (id or email) when it matches exactly one order."""
+        world_refs = [str(r) for r in (payload_order_id, ticket.order_ref) if r]
+        for number in list(dict.fromkeys(world_refs + facts.order_numbers)):
             raw = self.world.payments_get_order(number)
             if raw:
                 return to_order(raw)
-        emails = [e for e in dict.fromkeys([ticket.customer_email] + facts.emails) if e]
+        customers = [c for c in dict.fromkeys([ticket.customer_id, ticket.customer_email]
+                                              + facts.emails) if c]
         found: dict[str, Order] = {}
-        for email in emails:
-            for raw in self.world.payments_find_orders(email):
+        for customer in customers:
+            for raw in self.world.payments_find_orders(customer):
                 order = to_order(raw)
                 found[order.order_id] = order
         if len(found) == 1:
@@ -359,6 +364,9 @@ def create_app(world=None, state: State | None = None, policy_version: str | Non
             result = await asyncio.to_thread(desk.handle, body)
         except BadRequest as e:
             result = {"status": "rejected", "summary": str(e)}
+        except WorldNotAllowed:
+            result = {"status": "rejected",
+                      "summary": "world not called: its mcp_url is not https://"}
         except Exception as e:
             # Not a final answer: the front door does not store it, so the retry
             # comes back here and resumes (finished world calls are skipped).

@@ -186,7 +186,7 @@ def test_e2_approval_then_refund_and_duplicate_changes_nothing(desk):
     r = desk.ticket("T-E2")
     assert r["status"] == "deferred"
     [ap] = desk.approvals()
-    assert ap["amount_cents"] == 41200 and ap["channel"] == "#refund-approvals"
+    assert ap["amount_cents"] == 41200 and ap["channel"] == "refund-approvals"
     assert len(desk.world.of("helpdesk_note")) == 1
     assert desk.money() == []          # nothing moves before approval
     assert desk.world.replies("T-E2") == []
@@ -231,7 +231,9 @@ def test_e4_out_of_stock_refunds_item_and_shipping(desk):
     assert desk.world.of("payments_replacement") == []   # nothing shipped
     assert desk.money() == [("refund", 5195)]
     [refund] = desk.world.of("payments_refund")
-    assert refund["shipping_cents"] == 695 and refund["amount_cents"] - 695 == 4500
+    # World 2.0.0: payments_refund is per line (never more than its remaining); the
+    # $6.95 shipping refund rides in its own field, not added to the line.
+    assert refund["amount_cents"] == 4500 and refund["shipping_cents"] == 695
     assert desk.world.of("payments_label")[0]["free"] is True
     assert desk.status("T-E4") == "solved"
 

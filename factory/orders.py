@@ -15,12 +15,14 @@ the live versions again after a restart. Tokens are never logged.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import time
 from pathlib import Path
 
 from apps.halden.state import BEGINNING, State
+from apps.halden.world import ArgAdapter, world_url_ok
 from frontdoor.config import settings
 
 from . import REPO
@@ -127,9 +129,37 @@ class Factory:
             State(self.deployer.state_db(product_id)).set_policy_change(
                 order["virtual_now"], policy, order["order_id"])
 
+    def run_dir(self, order: dict) -> Path:
+        return self.workdir / str(order.get("run_id") or order["order_id"])
+
+    async def snapshot_world_tools(self, order: dict, product_id: str) -> list[str] | None:
+        """Start of every run: the world's tools/list (factory token) saved to
+        work/<run_id>/world-tools.json, with every mismatch against the argument
+        names in apps/halden/world.py (TOOL_ARGS) logged. None if not called."""
+        world = order.get("world") or {}
+        if not world_url_ok(world.get("mcp_url")):
+            return None
+        t0 = time.monotonic()
+        try:
+            client = self.world_client(world["mcp_url"], world.get("factory_token", ""))
+            tools = await asyncio.to_thread(client.list_tools)
+        except Exception as e:  # the run goes on with default argument names
+            self._stage(order, product_id, "world_tools", t0, "failed", note=type(e).__name__)
+            return None
+        # The factory token sees factory tools; the app token sees the live services.
+        issues = [i for i in ArgAdapter(tools).check() if "not in the world's tools/list" not in i]
+        path = self.run_dir(order) / "world-tools.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"mcp_url": world["mcp_url"], "token": "factory",
+                                    "tools": tools, "mismatches": issues}, indent=2) + "\n")
+        self._stage(order, product_id, "world_tools", t0, "saved",
+                    note=f"{len(tools)} tools; {len(issues)} argument mismatches")
+        return issues
+
     async def handle(self, order: dict, product_id: str) -> None:
         lock = self._locks.setdefault(product_id, asyncio.Lock())
         async with lock:  # one order at a time per product
+            await self.snapshot_world_tools(order, product_id)
             try:
                 if order["kind"] == "new_product":
                     await self._new_product(order, product_id)
@@ -186,9 +216,13 @@ class Factory:
                    "notes": f"Halden Trail refund desk {version}, returns policy {policy}; "
                             f"gate: checks passed"}
         t0 = time.monotonic()
-        client = self.world_client(world["mcp_url"], world.get("factory_token", ""))
-        await asyncio.to_thread(client.mark_build_complete, oid, release)
-        self._stage(order, product_id, "mark_build_complete", t0, "ok", commit)
+        if world_url_ok(world["mcp_url"]):
+            client = self.world_client(world["mcp_url"], world.get("factory_token", ""))
+            await asyncio.to_thread(client.mark_build_complete, oid, release)
+            self._stage(order, product_id, "mark_build_complete", t0, "ok", commit)
+        else:  # e.g. the contract check's synthetic mcp_url
+            self._stage(order, product_id, "mark_build_complete", t0, "skipped", commit,
+                        note="world mcp_url is not https://")
         self.records.release(product=product_id, version=version, policy=policy, commit=commit,
                              virtual_now=order.get("virtual_now"), run_id=order.get("run_id"),
                              order_id=oid, kind="new_product")
@@ -246,9 +280,13 @@ class Factory:
                     note=f"{old} -> {version} (policy {policy})")
 
         t0 = time.monotonic()
-        client = self.world_client(world["mcp_url"], world.get("factory_token", ""))
-        await asyncio.to_thread(client.report_change_live, oid, version, commit)
-        self._stage(order, product_id, "report_change_live", t0, "ok", commit)
+        if world_url_ok(world["mcp_url"]):
+            client = self.world_client(world["mcp_url"], world.get("factory_token", ""))
+            await asyncio.to_thread(client.report_change_live, oid, version, commit)
+            self._stage(order, product_id, "report_change_live", t0, "ok", commit)
+        else:
+            self._stage(order, product_id, "report_change_live", t0, "skipped", commit,
+                        note="world mcp_url is not https://")
         self.records.release(product=product_id, version=version, policy=policy, commit=commit,
                              virtual_now=effective_at, run_id=order.get("run_id"),
                              order_id=oid, kind="change")

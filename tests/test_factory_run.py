@@ -20,6 +20,7 @@ import uuid
 os.environ["SIMHOURS_SECRET"] = "test-secret"
 os.environ["SIMHOURS_SIGNING_SECRET"] = "test-secret"
 os.environ["DELIVER_DEADLINE"] = "20"
+os.environ["HARNESS_ALLOW_HTTP_WORLD"] = "1"  # the fake world below is local http
 
 import pytest  # noqa: E402
 import uvicorn  # noqa: E402
@@ -29,7 +30,8 @@ from starlette.responses import JSONResponse, Response  # noqa: E402
 from starlette.routing import Route  # noqa: E402
 
 from apps.halden.state import State  # noqa: E402
-from apps.halden.world import FakeWorld, ServiceUnavailable, WorldRefused  # noqa: E402
+from apps.halden.world import (FakeWorld, ServiceUnavailable, WorldRefused,  # noqa: E402
+                               fake_tools_list, from_world_args)
 from factory import REPO  # noqa: E402
 from factory.deployer import Deployer, free_port  # noqa: E402
 from factory.gate import Gate, commit_sha  # noqa: E402
@@ -77,6 +79,9 @@ def fake_world_mcp(world: FakeWorld, factory_calls: list):
             return JSONResponse({**reply, "result": {"protocolVersion": "2025-06-18",
                                                      "capabilities": {"tools": {}},
                                                      "serverInfo": {"name": "fake-world"}}})
+        if msg["method"] == "tools/list":
+            factory = [{"name": n, "inputSchema": {"type": "object"}} for n in FACTORY_TOOLS]
+            return JSONResponse({**reply, "result": {"tools": fake_tools_list() + factory}})
         name = msg["params"]["name"]
         args = msg["params"].get("arguments") or {}
         token = request.headers.get("authorization", "")
@@ -87,7 +92,7 @@ def fake_world_mcp(world: FakeWorld, factory_calls: list):
             factory_calls.append((name, args))
             return JSONResponse({**reply, "result": result({"ok": True})})
         try:
-            data = getattr(world, name)(**args)
+            data = getattr(world, name)(**from_world_args(name, args))
         except ServiceUnavailable:
             return Response(status_code=503)
         except WorldRefused as e:

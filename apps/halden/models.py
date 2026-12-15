@@ -63,6 +63,7 @@ class Order:
     delivered_on: date
     lines: list[Line]
     gift: bool = False
+    customer_id: str = ""            # the world's customer id, when it gives one
     shipping_fee_cents: int = 0
     shipping_refunded_cents: int = 0
     open_dispute: bool = False
@@ -90,6 +91,7 @@ class CustomerHistory:
 class Ticket:
     ticket_id: str
     customer_email: str = ""
+    customer_id: str = ""
     subject: str = ""
     messages: list[str] = field(default_factory=list)   # customer messages, oldest first
     latest_message_id: str | None = None

@@ -38,7 +38,8 @@ class PolicyConfig:
     incomplete_deduction_bp: int = 1500       # R7, basis points of the item
     late_credit_bonus_bp: int = 0             # bonus on R2 store credit, after the label fee
     approval_limit_cents: int = 25000         # R10: strictly above waits for approval
-    approval_channel: str = "#refund-approvals"
+    # The tools take channel names without '#' ("#refund-approvals" is channel_unknown).
+    approval_channel: str = "refund-approvals"
     max_recent_returns: int = 3               # R11: more than this many -> person
     recent_days: int = 90
 

@@ -28,7 +28,7 @@ log = logging.getLogger("factory.deployer")
 
 PASS_THROUGH = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SYSTEMROOT", "VIRTUAL_ENV",
                 "PYTHONPATH", "READER", "DELIVER_DEADLINE", "SIMHOURS_MODEL_OPENAI_BASE_URL",
-                "SIMHOURS_MODEL_API_KEY")
+                "SIMHOURS_MODEL_API_KEY", "HARNESS_ALLOW_HTTP_WORLD")
 PASS_THROUGH_PREFIXES = ("READER_",)     # the whole reader chain config (READER_CHAIN, ...)
 
 

@@ -1,10 +1,16 @@
 """The world's services behind one interface.
 
-- World: the methods the desk uses (help desk, payments, team chat).
+- World: the methods the desk uses (help desk, payments, team chat), with our own
+  canonical argument names. Amounts are int cents.
 - HttpWorld: calls the scenario's MCP server (JSON-RPC over HTTP) with the app
-  token. Tool names follow the brief; the exact argument and result shapes are
-  unknown until the scenario opens, so every call goes through one `_call` and
-  results are read by tolerant adapters (to_ticket, to_order, count_returns).
+  token. The world's real argument names live in ONE place, TOOL_ARGS below:
+  each canonical argument lists the world field names it may go by, and
+  ArgAdapter picks the one the world's own tools/list declares (and coerces
+  the value to the declared type). Anything that does not fit is logged as
+  "WORLD SCHEMA MISMATCH". Results are read by tolerant adapters (to_ticket,
+  to_order, count_returns). Halden Trail is world 2.0.0 (docs/simhours-factory-guide.md).
+- world_url_ok(): the world is called only on an https:// mcp_url (the contract
+  check sends a synthetic one).
 - RetryingWorld: wraps any World and retries ServiceUnavailable (e.g. the help
   desk's 503) with exponential backoff. Safe because every call that changes
   something carries an idempotency key.
@@ -16,6 +22,7 @@ import copy
 import itertools
 import json
 import logging
+import os
 import threading
 import time
 import urllib.error
@@ -42,9 +49,11 @@ class World(Protocol):
     def helpdesk_reply(self, ticket_id: str, text: str, idempotency_key: str) -> dict: ...
     def helpdesk_note(self, ticket_id: str, text: str, idempotency_key: str) -> dict: ...
     def helpdesk_set_status(self, ticket_id: str, status: str, idempotency_key: str) -> dict: ...
-    def helpdesk_customer_returns(self, email: str, days: int) -> Any: ...
+    def helpdesk_customer_returns(self, customer: str, days: int) -> Any: ...
     def payments_get_order(self, order_id: str) -> dict | None: ...
-    def payments_find_orders(self, email: str) -> list[dict]: ...
+    def payments_find_orders(self, customer: str) -> list[dict]: ...
+    # One line per call. amount_cents is the line's part only (never more than its
+    # remaining); shipping_cents is the R5 shipping refund, sent in its own field.
     def payments_refund(self, order_id: str, line_id: str, amount_cents: int,
                         idempotency_key: str, shipping_cents: int = 0, reason: str = "") -> dict: ...
     def payments_credit(self, order_id: str, line_id: str | None, amount_cents: int,
@@ -56,17 +65,44 @@ class World(Protocol):
     def teamchat_request_approval(self, channel: str, ticket_id: str, amount_cents: int,
                                   summary: str, idempotency_key: str) -> dict: ...
     def teamchat_post(self, channel: str, text: str, idempotency_key: str) -> dict: ...
+    def teamchat_get_approval(self, approval_id: str) -> dict: ...
+
+
+class WorldNotAllowed(Exception):
+    """The world must not be called (mcp_url is not https://): never retried."""
+
+
+def world_url_ok(url: str | None) -> bool:
+    """Only https:// worlds are called. Tests may allow a local http:// fake with
+    HARNESS_ALLOW_HTTP_WORLD=1 (never a remote http:// address)."""
+    url = url or ""
+    if url.startswith("https://"):
+        return True
+    local = url.startswith(("http://127.0.0.1", "http://localhost"))
+    return local and os.environ.get("HARNESS_ALLOW_HTTP_WORLD") == "1"
 
 
 # ---------------------------------------------------------------- adapters
+def _money(v) -> int:
+    """World 2.0.0 amounts are int cents. A float or a string with a decimal
+    point ("180.00") is read as dollars, exactly, via Decimal."""
+    if isinstance(v, bool):
+        raise TypeError("money cannot be a boolean")
+    if isinstance(v, int):
+        return v
+    text = str(v).strip()
+    if isinstance(v, float) or "." in text:
+        return int((Decimal(text) * 100).quantize(Decimal(1)))
+    return int(text)
+
+
 def _cents(d: dict, *names: str, default: int = 0) -> int:
-    """Read money from d under any of `names`; `<name>_cents` is cents, a bare
-    name is dollars (int, float or string) converted exactly via Decimal."""
+    """Read money from d under any of `names` (`<name>_cents` or the bare name;
+    both are cents in world 2.0.0)."""
     for n in names:
-        if f"{n}_cents" in d and d[f"{n}_cents"] is not None:
-            return int(d[f"{n}_cents"])
-        if n in d and d[n] is not None:
-            return int((Decimal(str(d[n])) * 100).quantize(Decimal(1)))
+        for k in (f"{n}_cents", n):
+            if k in d and d[k] is not None:
+                return _money(d[k])
     return default
 
 
@@ -77,12 +113,33 @@ def _first(d: dict, *names: str, default=None):
     return default
 
 
+def _customer(d: dict) -> tuple[str, str]:
+    """(email, customer id) from a ticket or order, however the customer is given."""
+    c = d.get("customer")
+    email = _first(d, "customer_email", "email", "requester_email", default="")
+    cid = _first(d, "customer_id", default="")
+    if isinstance(c, dict):
+        email = email or _first(c, "email", default="")
+        cid = cid or _first(c, "id", "customer_id", default="")
+    elif isinstance(c, str):
+        email, cid = (email or c, cid) if "@" in c else (email, cid or c)
+    return str(email).lower(), str(cid)
+
+
 def to_ticket(raw: dict, ticket_id: str | None = None) -> Ticket:
-    raw = raw.get("ticket", raw) if isinstance(raw, dict) else {}
-    msgs = raw.get("messages")
+    """World 2.0.0 helpdesk_get_ticket: {ticket_id, ticket, text, replies, merged_into}.
+    The customer's message is the top-level `text` (routine tickets leave
+    ticket.text empty); older shapes (messages list, bare ticket) still work."""
+    raw = raw if isinstance(raw, dict) else {}
+    inner = raw.get("ticket") if isinstance(raw.get("ticket"), dict) else raw
     texts: list[str] = []
     latest_id = None
-    if isinstance(msgs, list) and msgs:
+    top_text = raw.get("text") if raw is not inner else None
+    msgs = inner.get("messages")
+    if isinstance(top_text, str) and top_text.strip():
+        texts.append(top_text)
+        latest_id = _first(raw, "message_id", "latest_message_id")
+    elif isinstance(msgs, list) and msgs:
         for m in msgs:
             if isinstance(m, str):
                 texts.append(m)
@@ -93,18 +150,19 @@ def to_ticket(raw: dict, ticket_id: str | None = None) -> Ticket:
             texts.append(str(_first(m, "text", "body", "content", default="")))
             latest_id = _first(m, "id", "message_id", default=latest_id)
     else:
-        texts.append(str(_first(raw, "text", "body", "description", "message", default="")))
-        latest_id = _first(raw, "message_id", "latest_message_id")
-    customer = raw.get("customer") if isinstance(raw.get("customer"), dict) else {}
+        texts.append(str(_first(inner, "text", "body", "description", "message", default="")))
+        latest_id = _first(inner, "message_id", "latest_message_id")
+    email, cid = _customer(inner)
+    order_ref = _first(inner, "order_id", "order_number") or _first(raw, "order_id")
     return Ticket(
-        ticket_id=str(_first(raw, "ticket_id", "id", default=ticket_id or "")),
-        customer_email=str(_first(raw, "customer_email", "email", "requester_email",
-                                  default=customer.get("email", ""))).lower(),
-        subject=str(_first(raw, "subject", "title", default="")),
+        ticket_id=str(_first(raw, "ticket_id", default=None) or _first(inner, "ticket_id", "id",
+                                                                       default=ticket_id or "")),
+        customer_email=email,
+        customer_id=cid,
+        subject=str(_first(inner, "subject", "title", default="")),
         messages=texts,
         latest_message_id=str(latest_id) if latest_id is not None else None,
-        order_ref=(str(_first(raw, "order_id", "order_number")) if _first(raw, "order_id", "order_number")
-                   else None),
+        order_ref=str(order_ref) if order_ref else None,
     )
 
 
@@ -116,24 +174,31 @@ def to_order(raw: dict | None) -> Order | None:
     for i, ln in enumerate(raw.get("lines") or raw.get("items") or []):
         parts = [KitPart(name=str(_first(p, "name", "part", default="")),
                          list_price_cents=_cents(p, "list_price", "price"))
-                 for p in (ln.get("kit_parts") or ln.get("parts") or [])]
+                 for p in (ln.get("kit_parts") or ln.get("kit") or ln.get("parts") or [])]
+        paid = _cents(ln, "paid", "price_paid", "price", "amount")
+        refunded = _cents(ln, "refunded", "amount_refunded", "already_refunded", default=-1)
+        if refunded < 0:  # world 2.0.0 also gives what is left to refund
+            remaining = _cents(ln, "remaining", default=-1)
+            refunded = paid - remaining if remaining >= 0 else 0
         lines.append(Line(
             line_id=str(_first(ln, "line_id", "id", default=str(i + 1))),
             name=str(_first(ln, "name", "product", "title", "sku", default="")),
-            price_cents=_cents(ln, "price_paid", "paid", "price", "amount"),
+            price_cents=paid,
             final_sale=bool(_first(ln, "final_sale", "is_final_sale", default=False)),
-            refunded_cents=_cents(ln, "refunded", "amount_refunded", "already_refunded"),
+            refunded_cents=refunded,
             kit_parts=parts))
     delivered = str(_first(raw, "delivered_on", "delivery_date", "delivered_at", "delivered"))
+    email, cid = _customer(raw)
     return Order(
         order_id=str(_first(raw, "order_id", "id", "number")),
-        customer_email=str(_first(raw, "customer_email", "email", default="")).lower(),
+        customer_email=email,
+        customer_id=cid,
         delivered_on=date.fromisoformat(delivered[:10]),
         lines=lines,
         gift=bool(_first(raw, "gift", "is_gift", default=False)),
         shipping_fee_cents=_cents(raw, "shipping_fee", "shipping"),
         shipping_refunded_cents=_cents(raw, "shipping_refunded"),
-        open_dispute=bool(_first(raw, "open_dispute", "dispute_open", "has_open_dispute",
+        open_dispute=bool(_first(raw, "dispute_open", "open_dispute", "has_open_dispute",
                                  default=False)),
     )
 
@@ -166,17 +231,14 @@ def order_list(raw: Any) -> list[dict]:
 def send_refund(world, order_id: str, line_id: str, item_cents: int, shipping_cents: int,
                 idempotency_key: str, reason: str = "") -> dict:
     """The one place that decides how an item refund plus an R5 shipping refund
-    reach payments_refund.
-
-    For now: one call for item + shipping, with shipping_cents naming the
-    shipping part. TO CONFIRM when the scenario opens: if payments_refund takes
-    shipping as a separate call, send the shipping part as its own refund here
-    with the key f"{idempotency_key}:shipping" (still deterministic).
-    """
+    reach payments_refund. World 2.0.0 refunds one line per call and refuses
+    more than the line's remaining amount, so the line gets only its own part;
+    the shipping refund goes in the call's shipping field (HttpWorld maps it to
+    whatever payments_refund's schema offers, and logs a mismatch if nothing)."""
     if not isinstance(item_cents, int) or not isinstance(shipping_cents, int):
         raise TypeError("refund amounts must be int cents")
-    return world.payments_refund(order_id, line_id, item_cents + shipping_cents,
-                                 idempotency_key, shipping_cents=shipping_cents, reason=reason)
+    return world.payments_refund(order_id, line_id, item_cents, idempotency_key,
+                                 shipping_cents=shipping_cents, reason=reason)
 
 
 # ---------------------------------------------------------------- retry wrapper
@@ -267,6 +329,23 @@ class McpClient:
             self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
             self._ready = True
 
+    def list_tools(self) -> list[dict]:
+        """tools/list (every page): each tool's name, inputSchema, ..."""
+        self._ensure_ready()
+        tools, cursor = [], None
+        for _ in range(20):
+            params = {"cursor": cursor} if cursor else {}
+            resp = self._post({"jsonrpc": "2.0", "id": next(self._ids), "method": "tools/list",
+                               "params": params}) or {}
+            if "error" in resp:
+                raise WorldRefused(f"tools/list: {resp['error']}")
+            result = resp.get("result") or {}
+            tools += [t for t in result.get("tools", []) if isinstance(t, dict)]
+            cursor = result.get("nextCursor")
+            if not cursor:
+                break
+        return tools
+
     def call_tool(self, tool: str, args: dict) -> Any:
         self._ensure_ready()
         resp = self._post({"jsonrpc": "2.0", "id": next(self._ids), "method": "tools/call",
@@ -291,36 +370,176 @@ class McpClient:
 
 
 
+# ---------------------------------------------------------------- argument names
+# THE one place the world's argument names live. For each tool the desk calls:
+# canonical argument -> world field names it may go by, in order of preference.
+# ArgAdapter sends each value under the first name the tool's inputSchema (from
+# the world's tools/list) declares; with no schema, under the first name here.
+TOOL_ARGS: dict[str, dict[str, tuple[str, ...]]] = {
+    "helpdesk_get_ticket": {"ticket_id": ("ticket_id", "id")},
+    "helpdesk_reply": {"ticket_id": ("ticket_id", "id"), "text": ("text", "body", "message")},
+    "helpdesk_note": {"ticket_id": ("ticket_id", "id"), "text": ("text", "body", "note")},
+    "helpdesk_set_status": {"ticket_id": ("ticket_id", "id"), "status": ("status",)},
+    "helpdesk_customer_returns": {"customer": ("customer", "customer_id", "email"),
+                                  "days": ("days", "window_days")},
+    "payments_get_order": {"order_id": ("order_id", "id")},
+    "payments_find_orders": {"customer": ("customer", "customer_id", "email")},
+    "payments_refund": {"order_id": ("order_id",), "line_id": ("line_id", "line"),
+                        "amount": ("amount", "amount_cents"),
+                        "shipping": ("shipping", "shipping_amount", "shipping_cents",
+                                     "include_shipping", "refund_shipping"),
+                        "reason": ("reason", "note")},
+    "payments_credit": {"order_id": ("order_id",), "line_id": ("line_id", "line"),
+                        "amount": ("amount", "amount_cents"), "reason": ("reason", "note")},
+    "payments_exchange": {"order_id": ("order_id",), "line_id": ("line_id", "line")},
+    "payments_replacement": {"order_id": ("order_id",), "line_id": ("line_id", "line")},
+    "payments_label": {"order_id": ("order_id",), "ticket_id": ("ticket_id",),
+                       "free": ("free",), "fee": ("fee", "fee_cents", "label_fee")},
+    "teamchat_request_approval": {"channel": ("channel",), "subject": ("subject", "summary", "text"),
+                                  "amount": ("amount", "amount_cents"),
+                                  "ticket_id": ("ticket_id", "reference", "ref")},
+    "teamchat_post": {"channel": ("channel",), "text": ("text", "message", "body")},
+    "teamchat_get_approval": {"approval_id": ("approval_id", "id")},
+}
+MUTATING = {"helpdesk_reply", "helpdesk_note", "helpdesk_set_status", "payments_refund",
+            "payments_credit", "payments_exchange", "payments_replacement", "payments_label",
+            "teamchat_request_approval", "teamchat_post"}
+# Canonical arguments the desk can do without when the world has no field for them.
+OPTIONAL_ARGS = {("payments_refund", "reason"), ("payments_credit", "reason"),
+                 ("payments_label", "ticket_id"), ("teamchat_request_approval", "ticket_id"),
+                 ("payments_refund", "shipping")}
+
+
+def _coerce(value, prop: dict):
+    """The value in the type the world's schema declares for the field."""
+    kind = prop.get("type") if isinstance(prop, dict) else None
+    if kind == "boolean" and not isinstance(value, bool):
+        return bool(value)
+    if kind == "integer" and isinstance(value, bool):
+        return int(value)
+    if kind == "string" and not isinstance(value, str):
+        return str(value)
+    return value
+
+
+class ArgAdapter:
+    """Canonical arguments -> the world's argument names, per tools/list."""
+
+    def __init__(self, tools: list[dict] | None = None):
+        self.schemas = {t["name"]: (t.get("inputSchema") or {}) for t in tools or []
+                        if isinstance(t, dict) and t.get("name")}
+        self.known = tools is not None
+        self._logged: set[str] = set()
+
+    def _mismatch(self, msg: str) -> str:
+        if msg not in self._logged:
+            self._logged.add(msg)
+            log.warning("WORLD SCHEMA MISMATCH %s", msg)
+        return msg
+
+    def build(self, tool: str, canonical: dict, idempotency_key: str | None = None) -> dict:
+        spec = TOOL_ARGS[tool]
+        schema = self.schemas.get(tool)
+        props = (schema or {}).get("properties") or {}
+        args: dict = {}
+        for name, value in canonical.items():
+            if value is None:
+                continue
+            candidates = spec[name]
+            if schema is None:
+                args[candidates[0]] = value
+                continue
+            field = next((c for c in candidates if c in props), None)
+            if field is None:
+                if value in (0, "", False) and (tool, name) in OPTIONAL_ARGS:
+                    continue  # nothing to send anyway
+                self._mismatch(f"{tool}: no field for {name} (tried {', '.join(candidates)}; "
+                               f"world has {', '.join(sorted(props)) or 'none'}); value dropped")
+                continue
+            args[field] = _coerce(value, props[field])
+        if idempotency_key is not None:
+            if schema is None or "idempotency_key" in props:
+                args["idempotency_key"] = idempotency_key
+            else:
+                self._mismatch(f"{tool}: no idempotency_key field; sent without one")
+        if schema is not None:
+            for req in schema.get("required") or []:
+                if req not in args:
+                    self._mismatch(f"{tool}: world requires {req}, which we do not send")
+        elif self.known:
+            self._mismatch(f"{tool}: not in the world's tools/list")
+        return args
+
+    def check(self) -> list[str]:
+        """Every mismatch between TOOL_ARGS and this tools/list, for the run log."""
+        issues = []
+        for tool, spec in TOOL_ARGS.items():
+            schema = self.schemas.get(tool)
+            if schema is None:
+                issues.append(self._mismatch(f"{tool}: not in the world's tools/list"))
+                continue
+            props = schema.get("properties") or {}
+            for name, candidates in spec.items():
+                if not any(c in props for c in candidates) and (tool, name) not in OPTIONAL_ARGS:
+                    issues.append(self._mismatch(
+                        f"{tool}: no field for {name} (tried {', '.join(candidates)}; "
+                        f"world has {', '.join(sorted(props)) or 'none'})"))
+            if tool in MUTATING and "idempotency_key" not in props:
+                issues.append(self._mismatch(f"{tool}: no idempotency_key field"))
+            covered = {c for cands in spec.values() for c in cands} | {"idempotency_key"}
+            for req in schema.get("required") or []:
+                if req not in covered:
+                    issues.append(self._mismatch(f"{tool}: world requires {req}, which we do not send"))
+        return issues
+
+
 class HttpWorld:
-    """The desk's World over the scenario's MCP server, with the app token."""
+    """The desk's World over the scenario's MCP server, with the app token.
+    Argument names come from ArgAdapter (TOOL_ARGS + the world's tools/list)."""
 
     def __init__(self, mcp_url: str, token: str, timeout: float = 20.0):
         if not mcp_url:
             raise ValueError("HALDEN_WORLD_MCP_URL is not set")
+        self.allowed = world_url_ok(mcp_url)
+        if not self.allowed:
+            log.warning("world mcp_url is not https://: no world calls will be made")
         self._mcp = McpClient(mcp_url, token, timeout, client_name="halden-refund-desk")
+        self._adapter: ArgAdapter | None = None
+        self._adapter_lock = threading.Lock()
 
-    def _call(self, tool: str, args: dict) -> Any:
-        return self._mcp.call_tool(tool, args)
+    @property
+    def adapter(self) -> ArgAdapter:
+        with self._adapter_lock:
+            if self._adapter is None:
+                try:
+                    self._adapter = ArgAdapter(self._mcp.list_tools())
+                    self._adapter.check()  # logs each mismatch once
+                except (ServiceUnavailable, WorldRefused, ValueError, OSError) as e:
+                    log.warning("world tools/list failed (%s); using default argument names",
+                                type(e).__name__)
+                    return ArgAdapter(None)  # try tools/list again on the next call
+            return self._adapter
 
-    # Each method maps to one tool. Argument names follow the brief; adjust
-    # here only, once the scenario's tool schemas are visible via `view`.
+    def _call(self, tool: str, canonical: dict, idempotency_key: str | None = None) -> Any:
+        if not self.allowed:
+            raise WorldNotAllowed(f"{tool}: world mcp_url is not https://")
+        return self._mcp.call_tool(tool, self.adapter.build(tool, canonical, idempotency_key))
+
     def helpdesk_get_ticket(self, ticket_id):
         return self._call("helpdesk_get_ticket", {"ticket_id": ticket_id})
 
     def helpdesk_reply(self, ticket_id, text, idempotency_key):
-        return self._call("helpdesk_reply", {"ticket_id": ticket_id, "text": text,
-                                             "idempotency_key": idempotency_key})
+        return self._call("helpdesk_reply", {"ticket_id": ticket_id, "text": text}, idempotency_key)
 
     def helpdesk_note(self, ticket_id, text, idempotency_key):
-        return self._call("helpdesk_note", {"ticket_id": ticket_id, "text": text,
-                                            "idempotency_key": idempotency_key})
+        return self._call("helpdesk_note", {"ticket_id": ticket_id, "text": text}, idempotency_key)
 
     def helpdesk_set_status(self, ticket_id, status, idempotency_key):
-        return self._call("helpdesk_set_status", {"ticket_id": ticket_id, "status": status,
-                                                  "idempotency_key": idempotency_key})
+        return self._call("helpdesk_set_status", {"ticket_id": ticket_id, "status": status},
+                          idempotency_key)
 
-    def helpdesk_customer_returns(self, email, days):
-        return self._call("helpdesk_customer_returns", {"email": email, "days": days})
+    def helpdesk_customer_returns(self, customer, days):
+        return self._call("helpdesk_customer_returns", {"customer": customer, "days": days})
 
     def payments_get_order(self, order_id):
         try:
@@ -328,50 +547,130 @@ class HttpWorld:
         except WorldRefused:
             return None  # unknown order number
 
-    def payments_find_orders(self, email):
-        return order_list(self._call("payments_find_orders", {"email": email}))
+    def payments_find_orders(self, customer):
+        return order_list(self._call("payments_find_orders", {"customer": customer}))
 
     def payments_refund(self, order_id, line_id, amount_cents, idempotency_key,
                         shipping_cents=0, reason=""):
         return self._call("payments_refund", {
-            "order_id": order_id, "line_id": line_id, "amount_cents": amount_cents,
-            "shipping_cents": shipping_cents, "reason": reason, "idempotency_key": idempotency_key})
+            "order_id": order_id, "line_id": line_id, "amount": amount_cents,
+            "shipping": shipping_cents, "reason": reason}, idempotency_key)
 
     def payments_credit(self, order_id, line_id, amount_cents, idempotency_key, reason=""):
-        return self._call("payments_credit", {
-            "order_id": order_id, "line_id": line_id, "amount_cents": amount_cents,
-            "reason": reason, "idempotency_key": idempotency_key})
+        return self._call("payments_credit", {"order_id": order_id, "line_id": line_id,
+                                              "amount": amount_cents, "reason": reason},
+                          idempotency_key)
 
     def payments_exchange(self, order_id, line_id, idempotency_key):
-        return self._call("payments_exchange", {"order_id": order_id, "line_id": line_id,
-                                                "idempotency_key": idempotency_key})
+        return self._call("payments_exchange", {"order_id": order_id, "line_id": line_id},
+                          idempotency_key)
 
     def payments_replacement(self, order_id, line_id, idempotency_key):
-        return self._call("payments_replacement", {"order_id": order_id, "line_id": line_id,
-                                                   "idempotency_key": idempotency_key})
+        return self._call("payments_replacement", {"order_id": order_id, "line_id": line_id},
+                          idempotency_key)
 
     def payments_label(self, order_id, ticket_id, free, fee_cents, idempotency_key):
         return self._call("payments_label", {"order_id": order_id, "ticket_id": ticket_id,
-                                             "free": free, "fee_cents": fee_cents,
-                                             "idempotency_key": idempotency_key})
+                                             "free": free, "fee": fee_cents}, idempotency_key)
 
     def teamchat_request_approval(self, channel, ticket_id, amount_cents, summary,
                                   idempotency_key):
         return self._call("teamchat_request_approval", {
-            "channel": channel, "ticket_id": ticket_id, "amount_cents": amount_cents,
-            "summary": summary, "idempotency_key": idempotency_key})
+            "channel": channel, "subject": summary, "amount": amount_cents,
+            "ticket_id": ticket_id}, idempotency_key)
 
     def teamchat_post(self, channel, text, idempotency_key):
-        return self._call("teamchat_post", {"channel": channel, "text": text,
-                                            "idempotency_key": idempotency_key})
+        return self._call("teamchat_post", {"channel": channel, "text": text}, idempotency_key)
+
+    def teamchat_get_approval(self, approval_id):
+        return self._call("teamchat_get_approval", {"approval_id": approval_id})
+
+
+def from_world_args(tool: str, args: dict) -> dict:
+    """The reverse of ArgAdapter.build, for fakes that serve a FakeWorld over MCP:
+    world field names -> FakeWorld's keyword arguments."""
+    spec = TOOL_ARGS[tool]
+    kw: dict = {}
+    for name, candidates in spec.items():
+        for c in candidates:
+            if c in args:
+                kw[name] = args[c]
+                break
+    rename = {"amount": "amount_cents", "shipping": "shipping_cents", "fee": "fee_cents",
+              "subject": "summary"}
+    kw = {rename.get(k, k): v for k, v in kw.items()}
+    if "idempotency_key" in args:
+        kw["idempotency_key"] = args["idempotency_key"]
+    return kw
 
 
 # ---------------------------------------------------------------- fake
+def _prop(kind: str) -> dict:
+    return {"type": kind}
+
+
+# Our reading of world 2.0.0's tool schemas, for the fakes only: the real ones are
+# fetched from the world's tools/list at run time (and saved per run).
+FAKE_TOOL_SCHEMAS = {
+    "helpdesk_get_ticket": (["ticket_id"], {"ticket_id": "string"}),
+    "helpdesk_reply": (["ticket_id", "text", "idempotency_key"],
+                       {"ticket_id": "string", "text": "string", "idempotency_key": "string"}),
+    "helpdesk_note": (["ticket_id", "text", "idempotency_key"],
+                      {"ticket_id": "string", "text": "string", "idempotency_key": "string"}),
+    "helpdesk_set_status": (["ticket_id", "status", "idempotency_key"],
+                            {"ticket_id": "string", "status": "string",
+                             "idempotency_key": "string"}),
+    "helpdesk_customer_returns": (["customer"], {"customer": "string", "days": "integer"}),
+    "payments_get_order": (["order_id"], {"order_id": "string"}),
+    "payments_find_orders": (["customer"], {"customer": "string"}),
+    "payments_refund": (["order_id", "line_id", "amount", "idempotency_key"],
+                        {"order_id": "string", "line_id": "string", "amount": "integer",
+                         "shipping": "integer", "reason": "string",
+                         "idempotency_key": "string"}),
+    "payments_credit": (["order_id", "amount", "idempotency_key"],
+                        {"order_id": "string", "line_id": "string", "amount": "integer",
+                         "reason": "string", "idempotency_key": "string"}),
+    "payments_exchange": (["order_id", "line_id", "idempotency_key"],
+                          {"order_id": "string", "line_id": "string",
+                           "idempotency_key": "string"}),
+    "payments_replacement": (["order_id", "line_id", "idempotency_key"],
+                             {"order_id": "string", "line_id": "string",
+                              "idempotency_key": "string"}),
+    "payments_label": (["order_id", "idempotency_key"],
+                       {"order_id": "string", "ticket_id": "string", "free": "boolean",
+                        "fee": "integer", "idempotency_key": "string"}),
+    "teamchat_request_approval": (["channel", "subject", "amount", "idempotency_key"],
+                                  {"channel": "string", "subject": "string", "amount": "integer",
+                                   "ticket_id": "string", "idempotency_key": "string"}),
+    "teamchat_post": (["channel", "text", "idempotency_key"],
+                      {"channel": "string", "text": "string", "idempotency_key": "string"}),
+    "teamchat_get_approval": (["approval_id"], {"approval_id": "string"}),
+}
+
+
+def fake_tools_list() -> list[dict]:
+    return [{"name": name, "inputSchema": {"type": "object", "required": req,
+                                           "properties": {k: _prop(v) for k, v in props.items()}}}
+            for name, (req, props) in FAKE_TOOL_SCHEMAS.items()]
+
+
+CHANNELS = {"refund-approvals", "refunds", "finance", "accounts", "approvals"}
+LEGACY_ORDER_KEYS = {"customer_email": "customer_email", "shipping_fee_cents": "shipping_fee",
+                     "open_dispute": "dispute_open", "shipping_refunded_cents": "shipping_refunded"}
+LEGACY_LINE_KEYS = {"price_paid_cents": "paid", "refunded_cents": "refunded"}
+
+
 class FakeWorld:
-    """In-memory world for tests. Enforces:
+    """In-memory world for tests, in world 2.0.0's shapes (amounts in cents):
+    - helpdesk_get_ticket -> {ticket_id, ticket, text, replies, merged_into}, the
+      customer's message in the top-level text (ticket.text left empty);
+    - payments_get_order lines carry paid, list_price, kit_parts, final_sale,
+      refunded, remaining; the order gift, dispute_open, shipping_fee;
+    - payments_refund refunds one line: more than its remaining is refused; the
+      shipping refund comes in its own field, up to the unrefunded shipping fee;
+    - channels without '#' ("#refund-approvals" is channel_unknown);
+    - approvals stay pending until decide(); teamchat_get_approval reports them;
     - idempotency keys dedupe (a repeat returns the first result, acts once);
-    - payments_refund refuses more than the line's remaining paid amount
-      (plus the order's unrefunded shipping fee, sent as shipping_cents);
     - payments_replacement reports out_of_stock per `stock`;
     - injected 503s (fail_next) before or after the effect is applied, and
       hard failures (crash_next) that are not retried.
@@ -381,8 +680,9 @@ class FakeWorld:
         self.tickets: dict[str, dict] = {}
         self.orders: dict[str, dict] = {}
         self.stock: dict[str, int] = {}          # line_id -> units; missing = in stock
-        self.returns: dict[str, int] = {}        # email -> returns in the window
+        self.returns: dict[str, int] = {}        # email or customer id -> returns in the window
         self.statuses: dict[str, str] = {}
+        self.approvals: dict[str, dict] = {}     # approval_id -> {status, amount, channel, ...}
         self.effects: list[tuple[str, dict]] = []   # every applied change, in order
         self.calls: list[str] = []                  # every call attempt, by tool
         self._keys: dict[tuple[str, str], Any] = {}
@@ -393,18 +693,38 @@ class FakeWorld:
         self.slow_tickets: dict[str, float] = {}   # ticket_id -> seconds get_ticket takes
 
     # -- seeding / fault injection
-    def add_ticket(self, ticket_id: str, email: str, text: str, subject: str = "") -> None:
-        self.tickets[ticket_id] = {"ticket_id": ticket_id, "customer_email": email,
-                                   "subject": subject,
-                                   "messages": [{"id": f"{ticket_id}-m1", "from": "customer",
-                                                 "text": text}]}
+    def add_ticket(self, ticket_id: str, email: str, text: str, subject: str = "",
+                   order_id: str | None = None) -> None:
+        self.tickets[ticket_id] = {
+            "ticket_id": ticket_id,
+            "ticket": {"ticket_id": ticket_id, "customer_email": email, "subject": subject,
+                       "order_id": order_id, "text": "", "status": "open"},
+            "messages": [text], "replies": [], "merged_into": None}
 
     def add_message(self, ticket_id: str, text: str) -> None:
-        msgs = self.tickets[ticket_id]["messages"]
-        msgs.append({"id": f"{ticket_id}-m{len(msgs) + 1}", "from": "customer", "text": text})
+        self.tickets[ticket_id]["messages"].append(text)
 
     def add_order(self, order: dict) -> None:
-        self.orders[order["order_id"]] = copy.deepcopy(order)
+        """Orders in world 2.0.0 names; the older *_cents names are converted."""
+        o = {LEGACY_ORDER_KEYS.get(k, k): copy.deepcopy(v) for k, v in order.items()}
+        for ln in o.get("lines", []):
+            for old, new in LEGACY_LINE_KEYS.items():
+                if old in ln:
+                    ln[new] = ln.pop(old)
+            ln.setdefault("refunded", 0)
+            ln["remaining"] = ln["paid"] - ln["refunded"]
+            ln.setdefault("list_price", ln["paid"])
+            ln["kit_parts"] = [{"name": p["name"],
+                                "list_price": p.get("list_price", p.get("list_price_cents", 0))}
+                               for p in ln.get("kit_parts", [])]
+        o.setdefault("shipping_fee", 0)
+        o.setdefault("shipping_refunded", 0)
+        self.orders[o["order_id"]] = o
+
+    def decide(self, approval_id: str, decision: str, by: str = "rosa") -> None:
+        """A person decides an approval in team chat (what approval.decided reports)."""
+        with self._lock:
+            self.approvals[approval_id].update(status=decision, decision=decision, by=by)
 
     def fail_next(self, tool: str, times: int = 1, after_apply: bool = False) -> None:
         self._fail.setdefault(tool, []).extend([after_apply] * times)
@@ -420,11 +740,13 @@ class FakeWorld:
         return [a["text"] for a in self.of("helpdesk_reply") if a["ticket_id"] == ticket_id]
 
     def money(self, ticket_or_order: str | None = None) -> list[tuple[str, int]]:
+        """Money moved, one entry per call: a refund counts its line part plus its
+        shipping part."""
         out = []
         for t, a in self.effects:
             if t in ("payments_refund", "payments_credit") and (
                     ticket_or_order is None or a.get("order_id") == ticket_or_order):
-                out.append((t.split("_")[1], a["amount_cents"]))
+                out.append((t.split("_")[1], a["amount_cents"] + a.get("shipping_cents", 0)))
         return out
 
     # -- plumbing
@@ -465,6 +787,11 @@ class FakeWorld:
                 return ln
         raise WorldRefused(f"unknown line {line_id}")
 
+    def _matches(self, order: dict, customer: str) -> bool:
+        c = customer.lower()
+        return c in (str(order.get("customer_email", "")).lower(),
+                     str(order.get("customer_id", "")).lower())
+
     # -- help desk
     def helpdesk_get_ticket(self, ticket_id):
         if ticket_id in self.slow_tickets:   # outside the lock: only this call is slow
@@ -473,7 +800,10 @@ class FakeWorld:
             self._gate("helpdesk_get_ticket")
             if ticket_id not in self.tickets:
                 raise WorldRefused(f"unknown ticket {ticket_id}")
-            return copy.deepcopy(self.tickets[ticket_id])
+            t = copy.deepcopy(self.tickets[ticket_id])
+            return {"ticket_id": t["ticket_id"], "ticket": t["ticket"],
+                    "text": "\n\n".join(t["messages"]), "replies": t["replies"],
+                    "merged_into": t["merged_into"]}
 
     def helpdesk_reply(self, ticket_id, text, idempotency_key):
         return self._mutate("helpdesk_reply", idempotency_key,
@@ -493,10 +823,10 @@ class FakeWorld:
         return self._mutate("helpdesk_set_status", idempotency_key,
                             {"ticket_id": ticket_id, "status": status}, apply)
 
-    def helpdesk_customer_returns(self, email, days):
+    def helpdesk_customer_returns(self, customer, days):
         with self._lock:
             self._gate("helpdesk_customer_returns")
-            return {"count": self.returns.get(email.lower(), 0), "days": days}
+            return {"count": self.returns.get(str(customer).lower(), 0), "days": days}
 
     # -- payments
     def payments_get_order(self, order_id):
@@ -505,28 +835,28 @@ class FakeWorld:
             o = self.orders.get(order_id)
             return copy.deepcopy(o) if o else None
 
-    def payments_find_orders(self, email):
+    def payments_find_orders(self, customer):
         with self._lock:
             self._gate("payments_find_orders")
-            return [copy.deepcopy(o) for o in self.orders.values()
-                    if o["customer_email"].lower() == email.lower()]
+            return [copy.deepcopy(o) for o in self.orders.values() if self._matches(o, customer)]
 
     def payments_refund(self, order_id, line_id, amount_cents, idempotency_key,
                         shipping_cents=0, reason=""):
-        if not isinstance(amount_cents, int) or amount_cents <= 0:
+        if not isinstance(amount_cents, int) or amount_cents < 0 or (
+                amount_cents == 0 and not shipping_cents):
             raise WorldRefused("amount must be positive int cents")
 
         def apply():
             order = self.orders[order_id]
             ln = self._line(order_id, line_id)
-            item = amount_cents - shipping_cents
-            ship_left = order.get("shipping_fee_cents", 0) - order.get("shipping_refunded_cents", 0)
+            ship_left = order["shipping_fee"] - order["shipping_refunded"]
             if shipping_cents < 0 or shipping_cents > ship_left:
                 raise WorldRefused("shipping refund above the unrefunded shipping fee")
-            if item > ln["price_paid_cents"] - ln.get("refunded_cents", 0):
-                raise WorldRefused("refund above the line's remaining paid amount")
-            ln["refunded_cents"] = ln.get("refunded_cents", 0) + item
-            order["shipping_refunded_cents"] = order.get("shipping_refunded_cents", 0) + shipping_cents
+            if amount_cents > ln["remaining"]:
+                raise WorldRefused("refund above the line's remaining amount")
+            ln["refunded"] += amount_cents
+            ln["remaining"] -= amount_cents
+            order["shipping_refunded"] += shipping_cents
             return {"refund_id": f"rf-{len(self.of('payments_refund')) + 1}", "ok": True}
         return self._mutate("payments_refund", idempotency_key,
                             {"order_id": order_id, "line_id": line_id,
@@ -564,13 +894,31 @@ class FakeWorld:
                              "fee_cents": fee_cents}, lambda: {"label_id": "lb", "ok": True})
 
     # -- team chat
+    def _channel(self, channel):
+        if channel not in CHANNELS:
+            raise WorldRefused(f"channel_unknown: {channel}")
+
     def teamchat_request_approval(self, channel, ticket_id, amount_cents, summary,
                                   idempotency_key):
+        self._channel(channel)
+
+        def apply():
+            aid = f"ap-{next(self._approvals)}"
+            self.approvals[aid] = {"approval_id": aid, "status": "pending", "channel": channel,
+                                   "amount": amount_cents, "subject": summary}
+            return {"approval_id": aid}
         return self._mutate("teamchat_request_approval", idempotency_key,
                             {"channel": channel, "ticket_id": ticket_id,
-                             "amount_cents": amount_cents, "summary": summary},
-                            lambda: {"approval_id": f"ap-{next(self._approvals)}"})
+                             "amount_cents": amount_cents, "summary": summary}, apply)
 
     def teamchat_post(self, channel, text, idempotency_key):
+        self._channel(channel)
         return self._mutate("teamchat_post", idempotency_key,
                             {"channel": channel, "text": text}, lambda: {"ok": True})
+
+    def teamchat_get_approval(self, approval_id):
+        with self._lock:
+            self._gate("teamchat_get_approval")
+            if approval_id not in self.approvals:
+                raise WorldRefused(f"unknown approval {approval_id}")
+            return copy.deepcopy(self.approvals[approval_id])
