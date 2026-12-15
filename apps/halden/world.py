@@ -207,15 +207,21 @@ class RetryingWorld:
 
 
 # ---------------------------------------------------------------- HTTP (MCP)
-class HttpWorld:
-    """Thin MCP client: initialize once, then tools/call per service call."""
+class McpClient:
+    """Minimal MCP client over Streamable HTTP (JSON or SSE replies): initialize
+    once, then tools/call. Shared by the app (HttpWorld) and the factory.
+    HTTP 429/5xx and connection errors -> ServiceUnavailable; tool errors ->
+    WorldRefused (or ServiceUnavailable when the error says 503/unavailable).
+    The token is sent as a Bearer header and never logged."""
 
     PROTOCOL = "2025-06-18"
 
-    def __init__(self, mcp_url: str, token: str, timeout: float = 20.0):
-        if not mcp_url:
-            raise ValueError("HALDEN_WORLD_MCP_URL is not set")
-        self.url, self.token, self.timeout = mcp_url, token, timeout
+    def __init__(self, url: str, token: str, timeout: float = 20.0,
+                 client_name: str = "trp2-harness"):
+        if not url:
+            raise ValueError("MCP url is not set")
+        self.url, self.token, self.timeout = url, token, timeout
+        self.client_name = client_name
         self._session: str | None = None
         self._ids = itertools.count(1)
         self._lock = threading.Lock()
@@ -257,11 +263,11 @@ class HttpWorld:
                 return
             self._post({"jsonrpc": "2.0", "id": next(self._ids), "method": "initialize",
                         "params": {"protocolVersion": self.PROTOCOL, "capabilities": {},
-                                   "clientInfo": {"name": "halden-refund-desk", "version": "1"}}})
+                                   "clientInfo": {"name": self.client_name, "version": "1"}}})
             self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
             self._ready = True
 
-    def _call(self, tool: str, args: dict) -> Any:
+    def call_tool(self, tool: str, args: dict) -> Any:
         self._ensure_ready()
         resp = self._post({"jsonrpc": "2.0", "id": next(self._ids), "method": "tools/call",
                            "params": {"name": tool, "arguments": args}}) or {}
@@ -282,6 +288,19 @@ class HttpWorld:
                 raise ServiceUnavailable(f"{tool}: {text[:200]}")
             raise WorldRefused(f"{tool}: {text[:300]}")
         return data
+
+
+
+class HttpWorld:
+    """The desk's World over the scenario's MCP server, with the app token."""
+
+    def __init__(self, mcp_url: str, token: str, timeout: float = 20.0):
+        if not mcp_url:
+            raise ValueError("HALDEN_WORLD_MCP_URL is not set")
+        self._mcp = McpClient(mcp_url, token, timeout, client_name="halden-refund-desk")
+
+    def _call(self, tool: str, args: dict) -> Any:
+        return self._mcp.call_tool(tool, args)
 
     # Each method maps to one tool. Argument names follow the brief; adjust
     # here only, once the scenario's tool schemas are visible via `view`.
@@ -371,6 +390,7 @@ class FakeWorld:
         self._crash: dict[str, int] = {}
         self._approvals = itertools.count(1)
         self._lock = threading.RLock()
+        self.slow_tickets: dict[str, float] = {}   # ticket_id -> seconds get_ticket takes
 
     # -- seeding / fault injection
     def add_ticket(self, ticket_id: str, email: str, text: str, subject: str = "") -> None:
@@ -447,6 +467,8 @@ class FakeWorld:
 
     # -- help desk
     def helpdesk_get_ticket(self, ticket_id):
+        if ticket_id in self.slow_tickets:   # outside the lock: only this call is slow
+            time.sleep(self.slow_tickets[ticket_id])
         with self._lock:
             self._gate("helpdesk_get_ticket")
             if ticket_id not in self.tickets:

@@ -1,7 +1,8 @@
 # TRP2 Week 2 – Delivery harness
 
-Status: **step 2 – Halden Trail refund desk v1** behind the front door (step 1). The factory
-(discovery, build, deploy) comes next.
+Status: **step 3 – the factory** deploys the Halden Trail refund desk (step 2) behind the front door
+(step 1) as one process per version, and ships change orders while traffic keeps flowing.
+Discovery and code generation are hooks for now.
 
 ## Run it
 
@@ -30,6 +31,32 @@ the address you register in Sim Hours is `https://<your-host>/mcp`.
 - Every answer records `served_by_version`; a delivery is pinned to the version live when it arrived.
 - Failures (no live version, app error) are **not** stored, so Sim Hours' single retry can still succeed;
   apps use idempotency keys on every world call, so a retry can't repeat a side effect.
+
+## The factory (`factory/`)
+
+`python -m frontdoor` passes `Factory.handle` as the front door's `on_order` handler, and `Factory.accept`
+as `on_accept` (awaited inside `submit_order`, before it answers).
+
+| File | What it does |
+|---|---|
+| `orders.py` | new_product: discovering (hook, skipped for Halden) -> building (no codegen yet) -> testing (gate) -> deploying (1.0.0, policy v1) -> switch -> `mark_build_complete` -> live. change: record the change's virtual time, gate, start `1.<n>.0` beside the old version, health, switch, `report_change_live`, then retire the old one. `recover()` restarts live versions after a front door restart. |
+| `deployer.py` | `python -m apps.halden` per version on a free port, with only the env it needs (no front-door secret, no `.env`), state file `<workdir>/products/<product>/state.sqlite3` shared by all versions. Waits for `/health`, registers with the router; retires a version only once the router counts no request in flight on it. |
+| `gate.py` | Fails on uncommitted changes (except the factory's own records: `RELEASES.md`, `ledger/`, `deliveries/`, `conversations/`), then runs `pytest -q checks`. `HARNESS_ALLOW_DIRTY=1` is for tests only. |
+| `records.py` | `ledger/ledger.jsonl` (every stage run: product, stage, harness, model, tokens, cost, seconds, outcome, commit) and `RELEASES.md`. No model is used yet, so model/tokens/cost are null. |
+| `mcp.py` | `mark_build_complete` / `report_change_live` with the factory token, on the same `McpClient` the app uses. |
+
+**When a change applies.** `submit_order` for a change records `(virtual_now, policy)` in the product's
+shared state before it answers. Every version picks a ticket's policy from the row in force when the
+ticket was *first seen*, so tickets opened after the change follow it even on the old version, and tickets
+opened earlier (their approvals and follow-ups included) keep the old policy.
+
+**Restart.** Deployments (version, policy, live flag, world URL and tokens) are kept in the front door's
+SQLite store in the gitignored workdir; tokens are never logged. At startup the live version of each
+product is started again and routed to.
+
+Additions to `frontdoor/` for this step: the router counts in-flight forwards and can remove a stopped
+version; the store has a `deployments` table; `Tools`/`create_app` accept an optional `on_accept` hook;
+`__main__` wires the factory and restart recovery. Existing behaviour is unchanged.
 
 ## Halden Trail refund desk (`apps/halden/`)
 

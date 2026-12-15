@@ -8,6 +8,10 @@ pending approvals, half-run decisions and the world calls already made.
   retry of an in_progress one resumes it.
 - approvals: pending -> executing -> done | rejected. Held actions live here.
 - done_actions: idempotency_key -> world result. Finished calls are never re-sent.
+- policy_changes: (effective_at virtual time, policy_version). Written by the
+  factory when a change order arrives; every version picks a ticket's policy
+  from the row in force when the ticket was opened.
+- ticket_opened: first virtual time each ticket was seen (its "opened" time).
 """
 from __future__ import annotations
 
@@ -16,6 +20,7 @@ import os
 import sqlite3
 import threading
 import time
+from datetime import datetime, timezone
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS decisions (
@@ -40,6 +45,16 @@ CREATE TABLE IF NOT EXISTS approvals (
   event_ids   TEXT NOT NULL DEFAULT '[]',
   updated_at  REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS policy_changes (
+  effective_at   TEXT PRIMARY KEY,
+  policy_version TEXT NOT NULL,
+  order_id       TEXT,
+  recorded_at    REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ticket_opened (
+  ticket_id TEXT PRIMARY KEY,
+  opened_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS done_actions (
   idempotency_key TEXT PRIMARY KEY,
   tool            TEXT NOT NULL,
@@ -48,6 +63,17 @@ CREATE TABLE IF NOT EXISTS done_actions (
   at              REAL NOT NULL
 );
 """
+
+
+BEGINNING = "0001-01-01T00:00:00.000000+00:00"
+
+
+def to_utc_iso(value: str) -> str:
+    """Normalise a virtual time to one sortable form: UTC, microseconds."""
+    dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
 
 def default_path() -> str:
@@ -146,6 +172,27 @@ class State:
         assert state in ("done", "rejected")
         self._exec("UPDATE approvals SET state=?, updated_at=? WHERE approval_id=?",
                    (state, time.time(), approval_id))
+
+    # ---- policy by virtual time
+    def set_policy_change(self, effective_at: str, policy_version: str,
+                          order_id: str | None = None) -> None:
+        self._exec("INSERT OR REPLACE INTO policy_changes VALUES (?,?,?,?)",
+                   (to_utc_iso(effective_at), policy_version, order_id, time.time()))
+
+    def remove_policy_change(self, effective_at: str) -> None:
+        self._exec("DELETE FROM policy_changes WHERE effective_at=?", (to_utc_iso(effective_at),))
+
+    def policy_for(self, opened_at: str) -> str | None:
+        row = self._one("SELECT policy_version FROM policy_changes WHERE effective_at<=? "
+                        "ORDER BY effective_at DESC LIMIT 1", (to_utc_iso(opened_at),))
+        return row["policy_version"] if row else None
+
+    def ticket_opened(self, ticket_id: str, virtual_now: str) -> str:
+        """Record the first time a ticket is seen; return that time."""
+        self._exec("INSERT OR IGNORE INTO ticket_opened VALUES (?,?)",
+                   (ticket_id, to_utc_iso(virtual_now)))
+        return self._one("SELECT opened_at FROM ticket_opened WHERE ticket_id=?",
+                         (ticket_id,))["opened_at"]
 
     # ---- done actions
     def done_result(self, key: str) -> dict | None:

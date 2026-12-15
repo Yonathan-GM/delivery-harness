@@ -36,10 +36,10 @@ def _tool_result(data: dict, is_error: bool = False) -> dict:
 
 
 def create_app(on_order: OrderHandler | None = None, store: Store | None = None,
-               router: Router | None = None) -> Starlette:
+               router: Router | None = None, on_accept: OrderHandler | None = None) -> Starlette:
     store = store or Store(settings.db_path)
     router = router or Router()
-    tools = Tools(store, router, on_order)
+    tools = Tools(store, router, on_order, on_accept=on_accept)
     handlers = {s["name"]: getattr(tools, s["name"]) for s in TOOL_SPECS}
 
     if not settings.secret:

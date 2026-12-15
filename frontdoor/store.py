@@ -2,6 +2,10 @@
 
 Deliveries are keyed by request_id: the first final result is kept and
 returned again for any repeat, so a repeat changes nothing.
+
+Deployments record each running product version with what is needed to start
+it again after a restart (including world tokens: this file lives in the
+gitignored workdir, and tokens are never logged).
 """
 import json
 import sqlite3
@@ -38,6 +42,22 @@ CREATE TABLE IF NOT EXISTS deliveries (
 );
 """
 
+DEPLOYMENTS = """
+CREATE TABLE IF NOT EXISTS deployments (
+  product_id     TEXT NOT NULL,
+  version        TEXT NOT NULL,
+  policy_version TEXT,
+  live           INTEGER NOT NULL DEFAULT 0,
+  mcp_url        TEXT,
+  app_token      TEXT,
+  factory_token  TEXT,
+  order_id       TEXT,
+  base_url       TEXT,
+  updated_at     REAL NOT NULL,
+  PRIMARY KEY (product_id, version)
+);
+"""
+
 ORDER_STATES = {"queued", "discovering", "building", "testing", "deploying", "live", "failed"}
 
 
@@ -47,6 +67,7 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(SCHEMA)
+        self._db.executescript(DEPLOYMENTS)
         self._lock = threading.Lock()
 
     # ---- orders -------------------------------------------------------
@@ -112,3 +133,39 @@ class Store:
             "summary, received_at, answered_at, repeats FROM deliveries ORDER BY received_at"
         ).fetchall()
         return [dict(r) for r in rows]
+
+    # ---- deployments --------------------------------------------------
+    def save_deployment(self, product_id: str, version: str, *, policy_version: str | None,
+                        mcp_url: str | None, app_token: str | None, factory_token: str | None,
+                        order_id: str | None, base_url: str | None) -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO deployments (product_id, version, policy_version, live, mcp_url, "
+                "app_token, factory_token, order_id, base_url, updated_at) "
+                "VALUES (?,?,?,0,?,?,?,?,?,?) ON CONFLICT(product_id, version) DO UPDATE SET "
+                "policy_version=excluded.policy_version, mcp_url=excluded.mcp_url, "
+                "app_token=excluded.app_token, factory_token=excluded.factory_token, "
+                "order_id=excluded.order_id, base_url=excluded.base_url, "
+                "updated_at=excluded.updated_at",
+                (product_id, version, policy_version, mcp_url, app_token, factory_token,
+                 order_id, base_url, time.time()))
+
+    def set_live(self, product_id: str, version: str) -> None:
+        """Mark one version live for the product (and every other one not live)."""
+        with self._lock:
+            self._db.execute("UPDATE deployments SET live=(version=?), updated_at=? "
+                             "WHERE product_id=?", (version, time.time(), product_id))
+
+    def remove_deployment(self, product_id: str, version: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM deployments WHERE product_id=? AND version=?",
+                             (product_id, version))
+
+    def deployments(self, product_id: str | None = None) -> list[dict]:
+        sql, args = "SELECT * FROM deployments", ()
+        if product_id:
+            sql, args = sql + " WHERE product_id=?", (product_id,)
+        return [dict(r) for r in self._db.execute(sql + " ORDER BY updated_at", args).fetchall()]
+
+    def live_deployments(self) -> list[dict]:
+        return [d for d in self.deployments() if d["live"]]

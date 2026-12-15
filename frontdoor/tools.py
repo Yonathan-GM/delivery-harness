@@ -29,8 +29,13 @@ def make_product_id(order: dict) -> str:
 
 class Tools:
     def __init__(self, store: Store, router: Router, on_order: OrderHandler | None = None,
-                 harnesses: list[str] | None = None, models: list[str] | None = None):
+                 harnesses: list[str] | None = None, models: list[str] | None = None,
+                 on_accept: OrderHandler | None = None):
         self.store, self.router, self.on_order = store, router, on_order
+        # Optional quick step awaited before submit_order answers (e.g. recording
+        # when a change order takes effect, so no delivery after the answer can
+        # miss it). Must be fast: submit_order answers within 10 s.
+        self.on_accept = on_accept
         self.harnesses = harnesses or ["claude-code"]
         self.models = models or []
         self._delivery_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
@@ -57,6 +62,11 @@ class Tools:
             raise ValueError("change orders need product_id")
         product_id = make_product_id(args)
         row, created = self.store.insert_order_if_new(args, product_id)
+        if created and self.on_accept:
+            try:
+                await self.on_accept(args, product_id)
+            except Exception:  # the background run reports the failure properly
+                log.exception("on_accept for order %s failed", args["order_id"])
         if created and self.on_order:
             task = asyncio.create_task(self._run_order(args, product_id))
             self._background.add(task)

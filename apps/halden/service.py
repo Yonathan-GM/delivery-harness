@@ -113,23 +113,42 @@ class Desk:
                 return self._run(ticket_id, msg_key, row["inputs"],
                                  Decision.from_dict(row["decision"]))
 
+            policy = self._policy_for_ticket(ticket_id, virtual_now)
             facts = self.reader.read(ticket)
             order = self._resolve_order(ticket, facts)
             history = CustomerHistory()
             if order:
                 history = CustomerHistory(count_returns(self.world.helpdesk_customer_returns(
-                    order.customer_email, self.policy.recent_days)))
-            decision = decide(facts, order, history, today, self.policy)
+                    order.customer_email, policy.recent_days)))
+            decision = decide(facts, order, history, today, policy)
             inputs = {"facts": facts.to_dict(), "order": order.to_dict() if order else None,
                       "history": history.recent_returns, "virtual_now": today.isoformat(),
-                      "policy_version": self.policy.version}
-            if not self.state.start_decision(ticket_id, msg_key, self.policy.version,
+                      "policy_version": policy.version}
+            if not self.state.start_decision(ticket_id, msg_key, policy.version,
                                              self.version, inputs, decision.to_dict()):
                 row = self.state.get_decision(ticket_id, msg_key)  # another version won
                 if row["state"] != "in_progress":
                     return row["result"]
                 inputs, decision = row["inputs"], Decision.from_dict(row["decision"])
             return self._run(ticket_id, msg_key, inputs, decision)
+
+    def _policy_for_ticket(self, ticket_id: str, virtual_now) -> PolicyConfig:
+        """The policy in force when the ticket was first seen (virtual time), as
+        recorded in the shared state by the factory; this process's own policy
+        when no change has been recorded. A change therefore applies to tickets
+        opened after it arrived on every version, old or new."""
+        try:
+            opened_at = self.state.ticket_opened(ticket_id, str(virtual_now))
+        except ValueError as e:
+            raise BadRequest(f"bad virtual_now {virtual_now!r}") from e
+        name = self.state.policy_for(opened_at)
+        if name is None:
+            return self.policy
+        if name not in POLICIES:
+            log.warning("policy %s recorded but unknown to version %s; using %s",
+                        name, self.version, self.policy.version)
+            return self.policy
+        return POLICIES[name]
 
     def _resolve_order(self, ticket, facts: Facts) -> Order | None:
         """R9: an order number, or an email that matches an order."""
