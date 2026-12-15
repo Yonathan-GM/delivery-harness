@@ -10,7 +10,7 @@ from typing import Awaitable, Callable
 
 from .config import settings
 from .router import NoLiveVersion, Router
-from .store import Store
+from .store import ORDER_STATES, Store
 
 log = logging.getLogger("frontdoor")
 
@@ -25,6 +25,22 @@ def make_product_id(order: dict) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", (order.get("client_name") or "product").lower()).strip("-")
     digest = hashlib.sha256(order["order_id"].encode()).hexdigest()[:6]
     return f"{slug[:30]}-{digest}"
+
+
+RELEASE_FIELDS = ("product_id", "version", "repo_url", "commit_sha", "notes")
+DELIVER_STATUSES = ("handled", "deferred", "rejected")
+
+
+def deliver_output(request_id: str, result: dict) -> dict:
+    """deliver's answer in contract shape: four keys, all strings, never null.
+    Also applied to stored answers, so a repeat looks exactly like the first."""
+    status = result.get("status")
+    return {
+        "request_id": request_id,
+        "status": status if status in DELIVER_STATUSES else "rejected",
+        "served_by_version": str(result.get("served_by_version") or ""),
+        "summary": str(result.get("summary") or "")[:1000],
+    }
 
 
 class Tools:
@@ -45,11 +61,11 @@ class Tools:
     async def describe(self, _args: dict) -> dict:
         return {
             "contract_version": "1",
-            "name": settings.harness_name,
-            "version": settings.harness_version,
-            "repo_url": settings.repo_url,
-            "harnesses": self.harnesses,
-            "models": self.models,
+            "name": str(settings.harness_name),
+            "version": str(settings.harness_version),
+            "repo_url": str(settings.repo_url or ""),
+            "harnesses": [str(h) for h in self.harnesses],
+            "models": [str(m) for m in self.models],
         }
 
     async def submit_order(self, args: dict) -> dict:
@@ -61,7 +77,8 @@ class Tools:
         if args["kind"] == "change" and not args.get("product_id"):
             raise ValueError("change orders need product_id")
         product_id = make_product_id(args)
-        row, created = self.store.insert_order_if_new(args, product_id)
+        answer = {"accepted": True, "product_id": product_id, "message": "order accepted"}
+        row, created = self.store.insert_order_if_new(args, product_id, answer)
         if created and self.on_accept:
             try:
                 await self.on_accept(args, product_id)
@@ -71,11 +88,11 @@ class Tools:
             task = asyncio.create_task(self._run_order(args, product_id))
             self._background.add(task)
             task.add_done_callback(self._background.discard)
-        return {
-            "accepted": True,
-            "product_id": row["product_id"],
-            "message": "order accepted" if created else "order already received",
-        }
+        # Every repeat of an order_id gets the first answer, unchanged.
+        if row.get("answer"):
+            return json.loads(row["answer"])
+        return {"accepted": True, "product_id": str(row["product_id"]),
+                "message": "order accepted"}  # orders stored before answers were kept
 
     async def _run_order(self, order: dict, product_id: str) -> None:
         try:
@@ -89,18 +106,18 @@ class Tools:
         row = self.store.get_order(args.get("order_id", ""))
         if not row:
             raise ValueError("unknown order_id")
-        return {
-            "state": row["state"],
-            "stage": row["stage"] or "",
-            "note": row["note"] or "",
-            "release": json.loads(row["release"]) if row["release"] else None,
-        }
+        out = {"state": str(row["state"]), "stage": str(row["stage"] or ""),
+               "note": str(row["note"] or "")}
+        release = json.loads(row["release"]) if row["release"] else None
+        if isinstance(release, dict):  # omitted until there is one; never null
+            out["release"] = {k: str(release.get(k) or "") for k in RELEASE_FIELDS}
+        return out
 
     async def deliver(self, args: dict) -> dict:
         for key in ("product_id", "request_id"):
             if not args.get(key):
                 raise ValueError(f"missing {key}")
-        rid = args["request_id"]
+        rid = str(args["request_id"])
         received_at = time.time()
         # One lock per request_id: a repeat that arrives while the first is
         # still running waits for it and then gets the same answer.
@@ -108,32 +125,46 @@ class Tools:
             existing = self.store.get_delivery(rid)
             if existing:
                 self.store.mark_repeat(rid)
-                return json.loads(existing["result"])
+                return deliver_output(rid, json.loads(existing["result"]))
             try:
                 timeout = max(5.0, settings.deliver_deadline - 5.0)
                 version, app_result = await self.router.forward(args["product_id"], args, timeout)
             except NoLiveVersion:
                 # Not stored: a retry after the app is live may still succeed.
-                return {"request_id": rid, "status": "rejected", "served_by_version": None,
-                        "summary": "no live version for this product"}
+                return deliver_output(rid, {"status": "rejected",
+                                            "summary": "no live version for this product"})
             except Exception as e:
                 log.exception("deliver %s failed", rid)
                 # Not stored either: the app uses idempotency keys on every
                 # world call, so Sim Hours' one retry cannot repeat a side effect.
-                return {"request_id": rid, "status": "rejected", "served_by_version": None,
-                        "summary": f"app error: {type(e).__name__}"}
-            status = app_result.get("status")
-            if status not in ("handled", "deferred", "rejected"):
-                status = "rejected"
-            result = {
-                "request_id": rid,
-                "status": status,
-                "served_by_version": version,
-                "summary": str(app_result.get("summary", ""))[:1000],
-            }
-            self.store.save_delivery(args, result, received_at)
+                return deliver_output(rid, {"status": "rejected",
+                                            "summary": f"app error: {type(e).__name__}"})
+            app_result = app_result if isinstance(app_result, dict) else {}
+            result = deliver_output(rid, {**app_result, "served_by_version": version})
+            self.store.save_delivery({**args, "request_id": rid}, result, received_at)
             return result
 
+
+def _obj(props: dict, required: list[str] | None = None) -> dict:
+    return {"type": "object", "properties": props,
+            "required": list(props) if required is None else required,
+            "additionalProperties": False}
+
+
+_STR = {"type": "string"}
+OUTPUT_SCHEMAS = {
+    "describe": _obj({"contract_version": {"type": "string", "enum": ["1"]}, "name": _STR,
+                      "version": _STR, "repo_url": _STR,
+                      "harnesses": {"type": "array", "items": _STR},
+                      "models": {"type": "array", "items": _STR}}),
+    "submit_order": _obj({"accepted": {"type": "boolean"}, "product_id": _STR, "message": _STR}),
+    "order_status": _obj({"state": {"type": "string", "enum": sorted(ORDER_STATES)},
+                          "stage": _STR, "note": _STR,
+                          "release": _obj({k: _STR for k in RELEASE_FIELDS})},
+                         required=["state", "stage", "note"]),
+    "deliver": _obj({"request_id": _STR, "status": {"type": "string", "enum": list(DELIVER_STATUSES)},
+                     "served_by_version": _STR, "summary": _STR}),
+}
 
 TOOL_SPECS = [
     {
@@ -176,3 +207,6 @@ TOOL_SPECS = [
         },
     },
 ]
+
+for _spec in TOOL_SPECS:
+    _spec["outputSchema"] = OUTPUT_SCHEMAS[_spec["name"]]

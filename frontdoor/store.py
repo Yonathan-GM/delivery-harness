@@ -79,11 +79,16 @@ class Store:
         cols = {r[1] for r in self._db.execute("PRAGMA table_info(deployments)")}
         if "model_gateway" not in cols:  # added after the table first shipped
             self._db.execute("ALTER TABLE deployments ADD COLUMN model_gateway TEXT")
+        if "answer" not in {r[1] for r in self._db.execute("PRAGMA table_info(orders)")}:
+            # submit_order's first answer, returned unchanged to every repeat
+            self._db.execute("ALTER TABLE orders ADD COLUMN answer TEXT")
         self._lock = threading.Lock()
 
     # ---- orders -------------------------------------------------------
-    def insert_order_if_new(self, order: dict, product_id: str) -> tuple[dict, bool]:
-        """Returns (row, created). The same order_id twice is one order."""
+    def insert_order_if_new(self, order: dict, product_id: str,
+                            answer: dict | None = None) -> tuple[dict, bool]:
+        """Returns (row, created). The same order_id twice is one order; answer is
+        stored with it (row["answer"]) so every repeat gets the first answer."""
         now = time.time()
         with self._lock:
             row = self._db.execute("SELECT * FROM orders WHERE order_id=?",
@@ -91,9 +96,11 @@ class Store:
             if row:
                 return dict(row), False
             self._db.execute(
-                "INSERT INTO orders VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO orders (order_id, run_id, kind, product_id, payload, state, stage, "
+                "note, release, created_at, updated_at, answer) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (order["order_id"], order.get("run_id"), order["kind"], product_id,
-                 json.dumps(order), "queued", "received", "", None, now, now))
+                 json.dumps(order), "queued", "received", "", None, now, now,
+                 json.dumps(answer) if answer is not None else None))
             row = self._db.execute("SELECT * FROM orders WHERE order_id=?",
                                    (order["order_id"],)).fetchone()
             return dict(row), True

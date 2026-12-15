@@ -50,3 +50,14 @@ Run with `uv run pytest -q tests/test_relay.py` (fake relay MCP server), one bug
 Bug 2 was first planted as a call to an undefined helper; that crashed every item
 and failed `test_describe_answered` for the wrong reason, so it was planted again
 as above.
+
+## 2026-12-15 - Contract v1 output types and idempotent answers (`frontdoor/tools.py`)
+
+Run with `uv run pytest -q checks/test_contract_v1.py`, one bug at a time. Each bug
+puts back one of the three failures the Sim Hours contract check reported.
+
+| # | Bug planted | Where | Change | Caught by |
+|---|---|---|---|---|
+| 1 | A repeated order_id answers "order already received" (contract check: idempotent / different_answer) | tools.py:92 | before `if row.get("answer"):` add `if not created: return {..., "message": "order already received"}` | CAUGHT: `test_submit_order_and_repeat_give_the_exact_same_answer[http,relay]`, `test_submit_order_repeat_is_byte_identical_over_http_and_across_transports` |
+| 2 | order_status sends `release: null` before a release, and the stored release unchecked (contract check: output_schema) | tools.py:112 | the `if isinstance(release, dict): out["release"] = {...}` block -> `out["release"] = release` | CAUGHT: `test_order_status_without_release_omits_it[http,relay]`, `test_order_status_with_release_is_a_full_object_of_strings[http,relay]` |
+| 3 | deliver sends `served_by_version: null` when no version served it (contract check: output_schema) | tools.py:41 | `str(result.get("served_by_version") or "")` -> `result.get("served_by_version")` | CAUGHT: `test_deliver_to_a_product_not_live[http,relay]` |

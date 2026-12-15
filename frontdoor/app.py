@@ -70,6 +70,9 @@ def create_app(on_order: OrderHandler | None = None, store: Store | None = None,
             name, args = params.get("name"), params.get("arguments") or {}
             if name not in tool_names:
                 return _error(id_, INVALID_PARAMS, f"unknown tool {name}")
+            if not isinstance(args, dict):
+                return {"jsonrpc": "2.0", "id": id_, "result": _tool_result(
+                    {"error": "arguments must be an object"}, is_error=True)}
             try:
                 data = await getattr(tools, name)(args)
                 return {"jsonrpc": "2.0", "id": id_, "result": _tool_result(data)}
