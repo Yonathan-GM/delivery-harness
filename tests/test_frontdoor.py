@@ -16,6 +16,7 @@ from starlette.routing import Route
 
 SECRET = "test-secret"
 os.environ["SIMHOURS_SECRET"] = SECRET
+os.environ["SIMHOURS_SIGNING_SECRET"] = SECRET
 os.environ["DELIVER_DEADLINE"] = "20"
 
 from frontdoor import auth  # noqa: E402

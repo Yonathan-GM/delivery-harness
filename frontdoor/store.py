@@ -40,6 +40,14 @@ CREATE TABLE IF NOT EXISTS deliveries (
   answered_at       REAL NOT NULL,
   repeats           INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS webhook_responses (
+  webhook_id   TEXT PRIMARY KEY,
+  status       INTEGER NOT NULL,
+  media_type   TEXT,
+  body         BLOB NOT NULL,
+  created_at   REAL NOT NULL,
+  repeats      INTEGER NOT NULL DEFAULT 0
+);
 """
 
 DEPLOYMENTS = """
@@ -136,6 +144,26 @@ class Store:
             "summary, received_at, answered_at, repeats FROM deliveries ORDER BY received_at"
         ).fetchall()
         return [dict(r) for r in rows]
+
+    # ---- webhook messages (Standard Webhooks webhook-id) ---------------
+    def get_webhook_response(self, webhook_id: str) -> dict | None:
+        """The exact response a webhook-id got the first time, counting this repeat."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT status, media_type, body FROM webhook_responses WHERE webhook_id=?",
+                (webhook_id,)).fetchone()
+            if row:
+                self._db.execute("UPDATE webhook_responses SET repeats=repeats+1 "
+                                 "WHERE webhook_id=?", (webhook_id,))
+        return dict(row) if row else None
+
+    def save_webhook_response(self, webhook_id: str, status: int, media_type: str | None,
+                              body: bytes) -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT OR IGNORE INTO webhook_responses (webhook_id, status, media_type, body, "
+                "created_at) VALUES (?,?,?,?,?)",
+                (webhook_id, status, media_type, body, time.time()))
 
     # ---- deployments --------------------------------------------------
     def save_deployment(self, product_id: str, version: str, *, policy_version: str | None,

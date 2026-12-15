@@ -8,7 +8,7 @@ Discovery and code generation are hooks for now.
 
 ```bash
 uv sync                      # installs starlette, uvicorn, pytest
-cp .env.example .env         # fill in SIMHOURS_SECRET after registering
+cp .env.example .env         # fill in SIMHOURS_SIGNING_SECRET after registering
 uv run pytest -q             # front door + refund desk checks, no Sim Hours needed
 uv run python -m frontdoor   # serves MCP on http://localhost:$PORT/mcp
 ```
@@ -20,8 +20,8 @@ the address you register in Sim Hours is `https://<your-host>/mcp`.
 
 | File | What it does |
 |---|---|
-| `app.py` | MCP over Streamable HTTP (JSON responses) on `POST /mcp`: `initialize`, `ping`, `tools/list`, `tools/call`. `GET /health` shows routes. |
-| `auth.py` | Checks `Authorization: Bearer <secret>` and `X-SimHours-Signature` (HMAC-SHA256 of `"<t>.<raw body>"`, at most 5 min old). |
+| `app.py` | MCP over Streamable HTTP (JSON responses) on `POST /mcp`: `initialize`, `ping`, `tools/list`, `tools/call`. `GET /health` shows routes. After the check, each `webhook-id` is stored with the exact response it got (`webhook_responses` in the front-door store): a repeat gets that response back and no tool runs again; copies arriving while the first runs wait for it. |
+| `auth.py` | Standard Webhooks: `webhook-id`, `webhook-timestamp`, `webhook-signature` (space-separated `v1,<base64>`, any match passes; HMAC-SHA256 of `"<id>.<timestamp>.<raw body>"`, at most 5 min off). Key: base64-decoded rest of a `whsec_` secret, else the raw secret bytes. `Authorization: Bearer` optional, checked if sent. Without `webhook-*` headers it falls back to the brief's `Authorization: Bearer <secret>` + `X-SimHours-Signature`. Wrong or stale calls get 401. |
 | `tools.py` | `describe`, `submit_order` (same `order_id` = one order, work runs in the background), `order_status`, `deliver`. |
 | `store.py` | SQLite: orders, and deliveries keyed by `request_id` (first result is returned for every repeat). |
 | `router.py` | The traffic channel: each product's versions, which one is live, forwarding to `POST <version>/deliver`, health checks. |

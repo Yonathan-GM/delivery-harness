@@ -18,6 +18,7 @@ import uuid
 # Same values as tests/test_frontdoor.py: settings are read once at import,
 # and this module may be collected first.
 os.environ["SIMHOURS_SECRET"] = "test-secret"
+os.environ["SIMHOURS_SIGNING_SECRET"] = "test-secret"
 os.environ["DELIVER_DEADLINE"] = "20"
 
 import pytest  # noqa: E402

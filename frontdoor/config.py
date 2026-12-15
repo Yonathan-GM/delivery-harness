@@ -5,8 +5,10 @@ from dataclasses import dataclass, field
 
 @dataclass(frozen=True)
 class Settings:
-    # Registration secret shown once by Sim Hours. Empty = dev mode (no auth check).
-    secret: str = field(default_factory=lambda: os.environ.get("SIMHOURS_SECRET", ""))
+    # Signing secret shown once by Sim Hours ("whsec_..." or raw). SIMHOURS_SECRET is an
+    # alias. Empty = dev mode (no auth check).
+    secret: str = field(default_factory=lambda: os.environ.get("SIMHOURS_SIGNING_SECRET")
+                        or os.environ.get("SIMHOURS_SECRET", ""))
     # How old a signed call may be before we refuse it (seconds).
     signature_max_age: int = int(os.environ.get("SIGNATURE_MAX_AGE", "300"))
     port: int = int(os.environ.get("PORT", "8080"))
