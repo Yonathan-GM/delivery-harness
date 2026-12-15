@@ -81,6 +81,13 @@ REMEDY = [  # checked in this order on the latest message, then on earlier ones
 ]
 RETURN_WORDS = [r"\breturn", r"\brefund", r"\bexchange", r"\bsend (it|them) back\b",
                 r"\bmoney back\b", r"\bcash back\b", r"\breplace"]
+# A sku the customer names: after the word "sku", or a code with two or more dashes
+# (HT-JKT-M); order numbers (HT-1001) have one dash and are not skus.
+SKU = [r"\bsku\s*[:#]?\s*([A-Za-z0-9][A-Za-z0-9-]{2,30})\b",
+       r"\b([A-Z][A-Z0-9]*(?:-[A-Z0-9]+){2,})\b"]
+SAME_ITEM = [r"\b(exactly )?the same (one|item|model|size|colou?r|product|jacket|thing)\b",
+             r"\bidentical (one|item)\b", r"\banother one( just)? like (it|this)\b",
+             r"\bsame again\b"]
 ORDER_NO = [r"\b([A-Z]{1,5}-\d{3,})\b",
             r"\border\s*(?:number|no\.?|num|#|id)?\s*[:#]?\s*#?([A-Za-z]{0,5}-?\d{3,})\b",
             r"#(\d{4,})\b"]
@@ -128,6 +135,15 @@ def _remedy(messages: list[str]) -> str | None:
     return None
 
 
+def _sku(raw: str, order_numbers: list[str]) -> str | None:
+    for pat in SKU:
+        for m in re.finditer(pat, raw, flags=re.IGNORECASE if pat.startswith("\\bsku") else 0):
+            val = m.group(1).upper()
+            if val not in order_numbers:
+                return val
+    return None
+
+
 class KeywordReader:
     """Deterministic reader built from keyword tables. No model, no network."""
 
@@ -160,6 +176,8 @@ class KeywordReader:
             emails=emails,
             declines_replacement=_any(DECLINES_REPLACEMENT, latest),
             contains_instructions=_any(INSTRUCTIONS, low),
+            exchange_sku=_sku(raw, order_numbers),
+            same_item_exchange=_any(SAME_ITEM, low),
         )
 
 
@@ -482,6 +500,9 @@ class LLMReader:
         facts.legal_threat = facts.legal_threat or keyword.legal_threat
         facts.contains_instructions = (facts.contains_instructions
                                        or keyword.contains_instructions)
+        # Exchange skus are read by code only (never by the model).
+        facts.exchange_sku = keyword.exchange_sku
+        facts.same_item_exchange = keyword.same_item_exchange
         return facts
 
     def _ask_models(self, ticket: Ticket, deadline: float | None = None

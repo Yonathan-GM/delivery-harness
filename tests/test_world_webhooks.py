@@ -243,10 +243,11 @@ def test_end_to_end_approval_by_world_webhook(tmp_path, allow_dirty):  # noqa: F
                           "2026-12-14T09:00:00Z")
         assert out["status"] == "deferred"
         [ap] = run.world.of("teamchat_request_approval")
-        assert ap["channel"] == "refund-approvals"
+        assert ap["channel"] == "refund-approvals" and ap["subject"] == "T-E2"
+        assert "R10" in ap["reason"] and ap["amount_cents"] == 41200
         hooks = run.url.replace("/mcp", "/hooks")
         body = json.dumps({"type": "approval.decided", "timestamp": "2026-12-14T09:20:00Z",
-                           "data": {"approval_id": "ap-1", "subject": ap["summary"],
+                           "data": {"approval_id": "ap-1", "subject": ap["subject"],
                                     "amount": 41200, "decision": "approved",
                                     "by": "rosa"}}).encode()
         for wid in ("wh-a", "wh-a", "wh-b"):     # a retry, then the world's duplicate

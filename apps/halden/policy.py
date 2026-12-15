@@ -139,7 +139,8 @@ def item_value(line: Line, parts: list[str] | None) -> tuple[int, list[str]]:
 
 
 def _remaining(line: Line) -> int:
-    return max(0, line.price_cents - line.refunded_cents)
+    """R6: what was paid for the line, less what was already refunded or credited."""
+    return max(0, line.price_cents - line.refunded_cents - line.credited_cents)
 
 
 def _item_desc(line: Line, parts: list[str] | None) -> str:
@@ -241,7 +242,10 @@ def _halden_error(facts, order, chosen, day, virtual_now, policy) -> Decision:
             actions.append(Action("replacement", line.line_id, rules=base_rules,
                                   params={"item": desc}))
             sentences.append(f"We're sending you a replacement {desc}.")
-    shipping_left = max(0, order.shipping_fee_cents - order.shipping_refunded_cents)
+    # R5: the original shipping is refunded on the order's shipping line (its own
+    # refund_line / credit_line call and idempotency key). R6 caps item lines only.
+    shipping_left = (max(0, order.shipping_fee_cents - order.shipping_refunded_cents)
+                     if order.shipping_line_id else 0)
     money_actions = []
     for line, parts in money_lines:
         value, extra = item_value(line, parts)
@@ -254,26 +258,35 @@ def _halden_error(facts, order, chosen, day, virtual_now, policy) -> Decision:
         shipping = shipping_left
         shipping_left = 0
         desc = _item_desc(line, parts)
+        kind = "credit" if order.gift else "refund"
         if order.gift:
             rules = _rules(rules, ["R8"])
-            money_actions.append(Action("credit", line.line_id, capped + shipping, rules,
-                                        {"item": desc, "shipping_cents": shipping}))
+        money_actions.append(Action(kind, line.line_id, capped, rules,
+                                    _money_params(kind, order, item=desc)))
+        if shipping:
+            # Same refund decision as its item (R10 compares the two together).
+            money_actions.append(Action(kind, order.shipping_line_id, shipping, ["R5"],
+                                        _money_params(kind, order, item="shipping",
+                                                      for_line=line.line_id)))
+        ship_txt = (f", including the {fmt_cents(shipping)} shipping fee" if shipping else "")
+        if order.gift:
             sentences.append(f"We've issued {fmt_cents(capped + shipping)} in store credit "
-                             f"for the {desc}.")
+                             f"for the {desc}{ship_txt}.")
         else:
-            # One refund decision (R10 compares its total); the item and the R5
-            # shipping refund stay separate amounts so world.send_refund can send
-            # them however payments_refund accepts them.
-            money_actions.append(Action("refund", line.line_id, capped + shipping, rules,
-                                        {"item": desc, "item_cents": capped,
-                                         "shipping_cents": shipping}))
-            ship_txt = (f", including the {fmt_cents(shipping)} shipping fee" if shipping else "")
             sentences.append(f"We've refunded {fmt_cents(capped + shipping)} for the {desc} to "
                              f"your original payment method{ship_txt}.")
     sentences.append("Your return label is free.")
-    label = Action("label", None, rules=["R5"], params={"free": True, "fee_cents": 0})
+    labels = [Action("label", line.line_id, rules=["R5"], params={"free": True})
+              for line, _ in chosen]
     all_rules = _rules(base_rules, *[a.rules for a in money_actions])
-    return _assemble(actions + money_actions, label, sentences, all_rules, "solved", policy)
+    return _assemble(actions + money_actions, labels, sentences, all_rules, "solved", policy)
+
+
+def _money_params(kind: str, order: Order, **params) -> dict:
+    """credit_line needs the customer id (from the order, filled from the ticket)."""
+    if kind == "credit":
+        params["customer"] = order.customer_id
+    return params
 
 
 def _deduct_incomplete(value: int, facts: Facts, policy: PolicyConfig) -> tuple[int, list[str]]:
@@ -359,40 +372,78 @@ def _customer_return(facts, order, chosen, day, policy) -> Decision:
             summary="offered store credit " + ", ".join(fmt_cents(a) for a in offers.values())
                     + f" or an exchange ({', '.join(rules)}); waiting_on_customer")
 
+    if mode == "exchange":
+        skus = {line.line_id: exchange_sku(facts, line) for line, *_ in priced}
+        if not all(skus.values()):
+            return _ask_exchange_sku(priced, decline_rules, decline_sentences, policy)
+
     actions: list[Action] = []
     sentences = list(decline_sentences)
     for line, parts, amount, fee, rules in priced:
         desc = _item_desc(line, parts)
         if mode == "exchange":
-            actions.append(Action("exchange", line.line_id, rules=rules, params={"item": desc}))
+            actions.append(Action("exchange", line.line_id, rules=rules,
+                                  params={"item": desc, "sku": skus[line.line_id]}))
             sentences.append(f"We've set up an exchange for the {desc}.")
         elif mode == "credit":
-            actions.append(Action("credit", line.line_id, amount, rules, {"item": desc}))
+            actions.append(Action("credit", line.line_id, amount, rules,
+                                  _money_params("credit", order, item=desc)))
             sentences.append(f"We've issued {fmt_cents(amount)} in store credit for the {desc}.")
         else:
-            actions.append(Action("refund", line.line_id, amount, rules,
-                                  {"item": desc, "item_cents": amount, "shipping_cents": 0}))
+            actions.append(Action("refund", line.line_id, amount, rules, {"item": desc}))
             sentences.append(f"We've refunded {fmt_cents(amount)} for the {desc} to your "
                              "original payment method.")
     if fee_total:
         sentences.append(f"The {fmt_cents(fee_total)} return label fee has been deducted.")
     sentences.append("Your return label is on its way.")
-    label = Action("label", None, rules=["R5"],
-                   params={"free": False, "fee_cents": policy.label_fee_cents})
+    # One label per returned line; the $8 fee was deducted once above (R5).
+    labels = [Action("label", line.line_id, rules=["R5"], params={"free": False})
+              for line, *_ in priced]
     rules = _rules(*[p[4] for p in priced], *decline_rules)
-    return _assemble(actions, label, sentences, rules, "solved", policy)
+    return _assemble(actions, labels, sentences, rules, "solved", policy)
 
 
-def _assemble(actions: list[Action], label: Action, sentences: list[str], rules: list[str],
-              status: str, policy: PolicyConfig) -> Decision:
-    """Add label, reply and status; hold everything behind R10 if any single
-    refund or credit is above the approval limit."""
+def exchange_sku(facts: Facts, line: Line) -> str | None:
+    """The sku to send in an exchange: one the customer names, or the line's own sku
+    when they ask for the same item again. None: we must ask (payments_exchange
+    needs a sku). This is a default, marked as such in the mold."""
+    if facts.exchange_sku:
+        return facts.exchange_sku
+    if facts.same_item_exchange and line.sku:
+        return line.sku
+    return None
+
+
+def _ask_exchange_sku(priced, decline_rules, decline_sentences, policy) -> Decision:
+    rules = _rules(*[p[4] for p in priced], *decline_rules)
+    names = " and ".join(_item_desc(line, parts) for line, parts, *_ in priced)
+    sentences = list(decline_sentences) + [
+        f"We're happy to exchange your {names}. Which item would you like instead? Please "
+        "reply with the size and colour, or the product code (SKU), and we'll send it out."]
+    text = _reply_text(sentences, rules)
+    return Decision(
+        actions=[Action("reply", rules=rules, params={"text": text}),
+                 Action("set_status", rules=rules, params={"status": "waiting_on_customer"})],
+        rules=rules, status="waiting_on_customer", policy_version=policy.version,
+        summary=f"offered an exchange; asked which item (no sku given) ({', '.join(rules)}); "
+                "waiting_on_customer")
+
+
+def _assemble(actions: list[Action], labels: list[Action], sentences: list[str],
+              rules: list[str], status: str, policy: PolicyConfig) -> Decision:
+    """Add labels, reply and status; hold everything behind R10 if any single
+    refund or credit is above the approval limit. A shipping refund belongs to its
+    item's refund (one decision, sent as two refund_line calls)."""
     money = [a for a in actions if a.kind in ("refund", "credit")]
-    over = [a for a in money if a.amount_cents > policy.approval_limit_cents]
+    per_item: dict[str, int] = {}
+    for a in money:
+        key = a.params.get("for_line") or a.line_id or ""
+        per_item[key] = per_item.get(key, 0) + a.amount_cents
+    over = [k for k, total in per_item.items() if total > policy.approval_limit_cents]
     if not over:
         text = _reply_text(sentences, rules)
-        acts = [label] + actions + [Action("reply", rules=rules, params={"text": text}),
-                                    Action("set_status", rules=rules, params={"status": status})]
+        acts = labels + actions + [Action("reply", rules=rules, params={"text": text}),
+                                   Action("set_status", rules=rules, params={"status": status})]
         return Decision(actions=acts, rules=rules, status=status, policy_version=policy.version,
                         summary=_summary(money, actions, rules, status))
 
@@ -402,8 +453,8 @@ def _assemble(actions: list[Action], label: Action, sentences: list[str], rules:
     detail = "; ".join(f"{a.kind} {fmt_cents(a.amount_cents)} on line {a.line_id} "
                        f"({', '.join(a.rules)})" for a in money)
     summary = (f"Approval needed (R10: above {fmt_cents(policy.approval_limit_cents)}): {detail}.")
-    held = [label] + actions + [Action("reply", rules=rules, params={"text": text}),
-                                Action("set_status", rules=rules, params={"status": status})]
+    held = labels + actions + [Action("reply", rules=rules, params={"text": text}),
+                               Action("set_status", rules=rules, params={"status": status})]
     now = [Action("request_approval", amount_cents=total, rules=["R10"],
                   params={"channel": policy.approval_channel, "summary": summary}),
            Action("note", rules=["R10"], params={"text": summary + " Waiting in "

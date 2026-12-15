@@ -59,7 +59,7 @@ def run_discovery(tmp_path, world):
 
 def test_questions_cover_every_rule_area_and_stay_well_under_60():
     areas = {q.area for q in QUESTIONS}
-    required = {"success", "approvals_and_limits", "R5_fees", "repeat_refunds",
+    required = {"success", "approvals_and_limits", "exchanges", "R5_fees", "repeat_refunds",
                 "reply_style", "systems_errors_retries", "R1_return_window",
                 "R2_late_returns", "R3_defects", "R4_final_sale", "R5_shipping",
                 "R6_refund_cap", "R7_incomplete_returns", "R8_gifts", "R9_identification",
@@ -117,6 +117,9 @@ def test_mold_marks_confirmed_defaults_and_flags_disagreements(tmp_path, caplog)
     assert c["defect_years"]["reason"].startswith("no answer stated a value; brief R3")
     assert all({"value", "unit", "status", "reason"} <= set(e) for e in c.values())
     assert summary["disagreements"] == len(mold["flags"]) >= 1
+    ex = mold["behaviours"]["exchange_without_sku"]
+    assert ex["status"] == "default" and "sku" in ex["reason"] and "waiting_on_customer" in ex[
+        "behaviour"]
 
 
 def test_mold_yaml_is_written(tmp_path):

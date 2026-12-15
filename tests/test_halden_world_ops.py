@@ -1,0 +1,150 @@
+"""The desk on halden-trail 2.0.0's real operations (World Viewer): shipping line,
+credit_line's customer, a label per line, exchange skus, R11 by customer id, R6 credited,
+approval subject and reason."""
+import pytest
+
+from apps.halden.policy import V1
+from apps.halden.reader import KeywordReader
+from apps.halden.service import Desk
+from apps.halden.state import State
+from apps.halden.world import FakeWorld, customer_id_for
+
+VNOW = "2026-12-14T09:00:00Z"
+
+
+@pytest.fixture
+def desk(tmp_path):
+    w = FakeWorld()
+    return Desk(w, State(str(tmp_path / "s.db")), V1, KeywordReader(), "1.0.0"), w
+
+
+def order(order_id, email, lines, delivered="2026-12-01", gift=False, shipping=0, **extra):
+    return {"order_id": order_id, "customer_email": email, "delivered_on": delivered,
+            "gift": gift, "dispute_open": False, "shipping_fee": shipping,
+            "lines": [{"line_id": f"{order_id}-{i + 1}", "name": name, "paid": paid,
+                       "final_sale": False, **ln_extra}
+                      for i, (name, paid, ln_extra) in enumerate(lines)], **extra}
+
+
+def ticket(d, w, tid, email, text, order_id, vnow=VNOW):
+    w.add_ticket(tid, email, text)
+    return d.handle({"kind": "ticket.created", "virtual_now": vnow,
+                     "payload": {"ticket_id": tid, "order_id": order_id}})
+
+
+# ---- R5 shipping line, R6 item lines only, R10 per item -------------------------------------
+def test_shipping_refund_is_its_own_refund_line_and_r6_caps_items_only(desk):
+    d, w = desk
+    w.add_order(order("HT-10", "a@x.com", [("Headlamp", 4500, {"refunded": 4000})],
+                      delivered="2026-12-10", shipping=695))
+    ticket(d, w, "T-10", "a@x.com", "Headlamp arrived cracked, no replacement please.",
+           "HT-10", vnow="2026-12-11T09:00:00Z")
+    item, ship = w.of("payments_refund")
+    assert (item["line_id"], item["amount_cents"]) == ("HT-10-1", 500)      # R6: 4500 - 4000
+    assert (ship["line_id"], ship["amount_cents"]) == ("HT-10-ship", 695)   # shipping in full
+    assert item["idempotency_key"] != ship["idempotency_key"]
+
+
+def test_r10_counts_an_items_shipping_with_it(desk):
+    d, w = desk
+    w.add_order(order("HT-11", "b@x.com", [("Camp chair", 24500, {})], delivered="2026-12-10",
+                      shipping=695))
+    out = ticket(d, w, "T-11", "b@x.com", "The camp chair arrived broken. Refund please, "
+                 "no replacement.", "HT-11", vnow="2026-12-11T09:00:00Z")
+    assert out["status"] == "deferred" and w.money() == []        # $245 + $6.95 > $250
+    [ap] = w.of("teamchat_request_approval")
+    assert ap["amount_cents"] == 25195
+
+
+# ---- credit_line takes the customer id ---------------------------------------------------
+def test_gift_credit_lines_carry_the_customer_id(desk):
+    d, w = desk
+    w.add_order(order("HT-12", "giver@x.com", [("Fleece", 9000, {})], delivered="2026-12-10",
+                      gift=True, shipping=500))
+    ticket(d, w, "T-12", "giver@x.com", "The fleece arrived torn. Store credit please, no "
+           "replacement.", "HT-12", vnow="2026-12-11T09:00:00Z")
+    credits = w.of("payments_credit")
+    assert [(c["line_id"], c["amount_cents"]) for c in credits] == [("HT-12-1", 9000),
+                                                                     ("HT-12-ship", 500)]
+    assert {c["customer"] for c in credits} == {customer_id_for("giver@x.com")}
+
+
+def test_customer_id_comes_from_the_ticket_when_the_order_has_none(desk):
+    d, w = desk
+    w.add_order(order("HT-13", "c@x.com", [("Rain jacket", 18000, {})], customer_id=""))
+    ticket(d, w, "T-13", "c@x.com", "Rain jacket unused, tags on. Store credit please.", "HT-13")
+    [credit] = w.of("payments_credit")
+    assert credit["customer"] == customer_id_for("c@x.com") and credit["amount_cents"] == 17200
+
+
+# ---- one label per returned line; the fee once ----------------------------------------------
+def test_a_label_per_returned_line_and_the_fee_once(desk):
+    d, w = desk
+    w.add_order(order("HT-14", "d@x.com", [("Rain jacket", 18000, {}), ("Wool gloves", 3000, {})]))
+    ticket(d, w, "T-14", "d@x.com", "Returning the rain jacket and the wool gloves, both "
+           "unused. Refund please.", "HT-14")
+    assert sorted(lb["line_id"] for lb in w.of("payments_label")) == ["HT-14-1", "HT-14-2"]
+    assert all(lb["free"] is False for lb in w.of("payments_label"))
+    assert w.money() == [("refund", 17200), ("refund", 3000)]   # $8 taken once
+
+
+# ---- exchanges need a sku ------------------------------------------------------------------
+def test_exchange_with_a_named_sku(desk):
+    d, w = desk
+    w.add_order(order("HT-15", "e@x.com", [("Rain jacket", 18000, {"sku": "HT-JKT-M"})]))
+    ticket(d, w, "T-15", "e@x.com", "Rain jacket unused, too small. Exchange it for SKU "
+           "HT-JKT-L please.", "HT-15")
+    [ex] = w.of("payments_exchange")
+    assert ex["sku"] == "HT-JKT-L" and w.statuses["T-15"] == "solved"
+
+
+def test_exchange_for_the_same_item_uses_the_lines_sku(desk):
+    d, w = desk
+    w.add_order(order("HT-16", "f@x.com", [("Rain jacket", 18000, {"sku": "HT-JKT-M"})]))
+    ticket(d, w, "T-16", "f@x.com", "The rain jacket is unused, I'd like an exchange for "
+           "exactly the same one.", "HT-16")
+    assert w.of("payments_exchange")[0]["sku"] == "HT-JKT-M"
+
+
+def test_exchange_without_a_sku_is_offered_and_waits(desk):
+    d, w = desk
+    w.add_order(order("HT-17", "g@x.com", [("Rain jacket", 18000, {"sku": "HT-JKT-M"})]))
+    out = ticket(d, w, "T-17", "g@x.com", "Rain jacket unused, can I exchange it?", "HT-17")
+    assert w.of("payments_exchange") == [] and w.money() == [] and w.of("payments_label") == []
+    assert w.statuses["T-17"] == "waiting_on_customer"
+    assert "offered an exchange" in out["summary"]
+    [reply] = w.replies("T-17")
+    assert "SKU" in reply and "exchange" in reply
+
+
+# ---- R11 by customer id over 90 days; R6 with credited ---------------------------------------
+def test_r11_counts_returns_by_customer_id_over_90_days(desk):
+    d, w = desk
+    w.add_order(order("HT-18", "h@x.com", [("Rain jacket", 18000, {})]))
+    asked = []
+    real = w.helpdesk_customer_returns
+    w.helpdesk_customer_returns = lambda customer, days: asked.append((customer, days)) or real(
+        customer, days)
+    w.returns[customer_id_for("h@x.com")] = 4
+    ticket(d, w, "T-18", "h@x.com", "Rain jacket unused, refund please.", "HT-18")
+    assert asked == [(customer_id_for("h@x.com"), 90)]
+    assert w.statuses["T-18"] == "with_person" and w.money() == []
+
+
+def test_r6_subtracts_what_was_already_credited(desk):
+    d, w = desk
+    w.add_order(order("HT-19", "i@x.com", [("Rain jacket", 18000, {"credited": 10000})]))
+    out = ticket(d, w, "T-19", "i@x.com", "Rain jacket unused, tags on, refund please.", "HT-19")
+    assert w.money() == [("refund", 7200)]           # min(18000, 18000-10000) - $8 label
+    assert "R6" in out["summary"]
+
+
+# ---- approvals: subject = ticket id, reason names the rules ----------------------------------
+def test_approval_subject_is_the_ticket_and_reason_names_the_rules(desk):
+    d, w = desk
+    w.add_order(order("HT-20", "j@x.com", [("Two-person tent", 42000, {})], delivered="2026-11-28"))
+    ticket(d, w, "T-20", "j@x.com", "Returning the two-person tent, unused. Refund please.",
+           "HT-20")
+    [ap] = w.of("teamchat_request_approval")
+    assert ap["subject"] == "T-20" and ap["channel"] == "refund-approvals"
+    assert "R10" in ap["reason"] and "R1" in ap["reason"] and ap["amount_cents"] == 41200

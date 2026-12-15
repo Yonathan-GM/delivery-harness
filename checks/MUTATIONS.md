@@ -84,3 +84,18 @@ Run with `uv run pytest -q tests/test_discovery.py`, one bug at a time.
 Bug 1 was first planted with a replacement that matched two lines; it was refused,
 nothing changed and the run (9 passed) proved nothing, so it was planted again on
 the number branch only.
+
+## 2026-12-15 - World Viewer operations (halden-trail 2.0.0)
+
+Run with `uv run pytest -q tests/test_halden_world_ops.py checks/test_halden_examples.py`, one bug at a time.
+
+| # | Bug planted | Where | Change | Caught by |
+|---|---|---|---|---|
+| 1 | R6 ignores what was already credited | apps/halden/policy.py:143 | `- line.refunded_cents - line.credited_cents` -> `- line.refunded_cents` | CAUGHT: `test_r6_subtracts_what_was_already_credited` |
+| 2 | Shipping refund sent on the item line, not the shipping line | apps/halden/policy.py:268 | `Action(kind, order.shipping_line_id, shipping, ...)` -> `Action(kind, line.line_id + "", shipping, ...)` | CAUGHT: `test_shipping_refund_is_its_own_refund_line_and_r6_caps_items_only`, `test_gift_credit_lines_carry_the_customer_id`, `test_e4_out_of_stock_refunds_item_and_shipping`, `test_e4_replacement_declined_refunds_item_and_shipping`, `test_follow_up_message_after_refund_never_pays_again` |
+| 3 | credit_line sent without the customer id | apps/halden/policy.py:288 | `params["customer"] = order.customer_id` -> `params["customer"] = ""` | CAUGHT: `test_gift_credit_lines_carry_the_customer_id`, `test_customer_id_comes_from_the_ticket_when_the_order_has_none`, `test_e7_gift_recipient_gets_store_credit`, `test_late_return_customer_chooses_store_credit` |
+| 4 | Only one label for a multi-line return | apps/halden/policy.py:400 | label list `[:1]` | CAUGHT: `test_a_label_per_returned_line_and_the_fee_once` |
+| 5 | Exchange sent with a guessed sku instead of asking | apps/halden/policy.py:412 | `exchange_sku` returns `line.sku or "?"` | CAUGHT: `test_exchange_without_a_sku_is_offered_and_waits` |
+| 6 | R11 counts returns over 30 days | apps/halden/service.py:154 | `customer, policy.recent_days` -> `customer, 30` | CAUGHT: `test_r11_counts_returns_by_customer_id_over_90_days` |
+| 7 | R10 judges each refund_line call alone (item and shipping split under the limit) | apps/halden/policy.py:440 | `a.params.get("for_line") or a.line_id` -> `a.line_id` | CAUGHT: `test_r10_counts_an_items_shipping_with_it` |
+| 8 | Approval subject is not the ticket id | apps/halden/service.py:392 | `p["channel"], ticket_id, ...` -> `p["channel"], p["summary"][:40], ...` | CAUGHT: `test_approval_subject_is_the_ticket_and_reason_names_the_rules` |

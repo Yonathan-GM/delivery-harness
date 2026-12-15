@@ -176,8 +176,8 @@ def test_e1_refund_less_label_no_approval(desk):
     assert desk.money() == [("refund", 17200)]
     assert desk.approvals() == []
     assert desk.status("T-E1") == "solved"
-    [label] = desk.world.of("payments_label")
-    assert label["free"] is False and label["fee_cents"] == 800
+    [label] = desk.world.of("payments_label")       # one label for the one returned line
+    assert label["free"] is False and label["line_id"] == "HT-1001-1"  # $8 is in the 17200
     [reply] = desk.world.replies("T-E1")
     assert _cites(reply, "R1", "R5") and reply.rstrip().endswith(SIGN) and "$172.00" in reply
 
@@ -229,12 +229,14 @@ def test_e4_out_of_stock_refunds_item_and_shipping(desk):
     desk.world.stock["HT-1004-1"] = 0
     desk.ticket("T-E4", vnow="2026-12-11T09:00:00Z")
     assert desk.world.of("payments_replacement") == []   # nothing shipped
-    assert desk.money() == [("refund", 5195)]
-    [refund] = desk.world.of("payments_refund")
-    # World 2.0.0: payments_refund is per line (never more than its remaining); the
-    # $6.95 shipping refund rides in its own field, not added to the line.
-    assert refund["amount_cents"] == 4500 and refund["shipping_cents"] == 695
-    assert desk.world.of("payments_label")[0]["free"] is True
+    # World 2.0.0: refund_line is one line per call; the $6.95 shipping refund is a
+    # second refund_line on the order's shipping line, with its own idempotency key.
+    assert desk.money() == [("refund", 4500), ("refund", 695)]       # $51.95 in all
+    item, ship = desk.world.of("payments_refund")
+    assert (item["line_id"], ship["line_id"]) == ("HT-1004-1", "HT-1004-ship")
+    assert item["idempotency_key"] != ship["idempotency_key"]
+    [label] = desk.world.of("payments_label")
+    assert label["free"] is True and label["line_id"] == "HT-1004-1"
     assert desk.status("T-E4") == "solved"
 
 
@@ -243,7 +245,7 @@ def test_e4_replacement_declined_refunds_item_and_shipping(desk):
                           "My headlamp arrived cracked. I don't want a replacement, just refund me.")
     desk.ticket("T-E4b", vnow="2026-12-11T09:00:00Z")
     assert desk.world.of("payments_replacement") == []
-    assert desk.money() == [("refund", 5195)]
+    assert desk.money() == [("refund", 4500), ("refund", 695)]
 
 
 def test_e5_final_sale_declined(desk):
@@ -404,8 +406,9 @@ def test_follow_up_message_after_refund_never_pays_again(desk):
     desk.ticket("T-E4", vnow="2026-12-12T09:00:00Z")
     desk.world.add_message("T-E4", "Did the refund go through? I don't want a replacement.")
     desk.ticket("T-E4", vnow="2026-12-13T09:00:00Z")
-    assert desk.money() == [("refund", 5195)]
-    assert desk.world.calls.count("payments_refund") == 1   # same ticket+line key: one call
+    assert desk.money() == [("refund", 4500), ("refund", 695)]
+    # same ticket+line keys: one call for the item line, one for the shipping line
+    assert desk.world.calls.count("payments_refund") == 2
 
 
 def test_money_keys_are_ticket_line_action_only():

@@ -102,6 +102,9 @@ QUESTIONS: tuple[Question, ...] = (
     Question("tomas-kits", "tomas", "R12_kits",
              "When someone returns only part of a kit, how do we work out what that part is "
              "worth?"),
+    Question("tomas-exchanges", "tomas", "exchanges",
+             "When a customer asks for an exchange, how do we know which item to send (size, "
+             "colour or product code), and what should we do if they don't say?"),
     Question("tomas-our-errors", "tomas", "R3_R5_our_errors",
              "If an item arrives damaged or we sent the wrong item, what do we do, and who "
              "pays for the return shipping?"),
@@ -160,6 +163,24 @@ DEFAULT_REASONS = {
     "approval_channel": "factory guide: tools take refund-approvals without '#'",
     "max_recent_returns": "brief R11 (more than 3 returns goes to a person)",
     "recent_days": "brief R11 (returns counted over 90 days)",
+}
+# Behaviours the desk follows that no rule spells out: always marked `default` in the
+# mold, with the reason, and the answer (if any) attached for a person to read.
+BEHAVIOURS = {
+    "exchange_without_sku": {
+        "behaviour": "offer the exchange, ask which item (size, colour or SKU), "
+                     "set waiting_on_customer; no exchange is made",
+        "reason": "payments_exchange needs a sku; we use one the customer names or the same "
+                  "sku when they ask for the same item again, and otherwise ask",
+        "question_id": "tomas-exchanges"},
+    "shipping_refund_line": {
+        "behaviour": "R5 shipping refund = a second refund_line on the order's shipping line",
+        "reason": "world 2.0.0 keeps shipping as its own order line; R6 caps item lines only",
+        "question_id": "ivy-shipping"},
+    "label_per_line": {
+        "behaviour": "one payments_label per returned line; the $8 fee deducted once per return",
+        "reason": "payments_label is one per line in world 2.0.0; R5 says once per return",
+        "question_id": "ivy-label-fee"},
 }
 UNITS = {"full_refund_days": "days", "late_window_end_day": "days", "defect_years": "years",
          "label_fee_cents": "cents", "incomplete_deduction_bp": "basis points",
@@ -347,6 +368,13 @@ class Discovery:
             areas[q.area] = {"asked": q.persona, "question_id": q.qid,
                              "answer": (row or {}).get("answer", "")[:400] or None,
                              "outcome": (row or {}).get("outcome", "not asked")}
+        behaviours = {}
+        for name, b in BEHAVIOURS.items():
+            row = answers.get(b["question_id"])
+            behaviours[name] = {"behaviour": b["behaviour"], "status": "default",
+                                "reason": b["reason"],
+                                **({"answer": row["answer"][:300]}
+                                   if row and row.get("outcome") == "answered" else {})}
         return {
             "product": "halden-trail",
             "client": "Halden Trail",
@@ -358,6 +386,7 @@ class Discovery:
             "questions_asked": len(answers),
             "policy_version": self.policy.version,
             "constants": entries,
+            "behaviours": behaviours,
             "areas": areas,
             "flags": flags,
         }

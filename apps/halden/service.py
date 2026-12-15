@@ -41,7 +41,7 @@ from .policy import POLICIES, PolicyConfig, decide, matches_order
 from .reader import Reader, get_reader, reading_window
 from .state import State
 from .world import (HttpWorld, RetryingWorld, WorldNotAllowed, WorldRefused, count_returns,
-                    send_refund, to_order, to_ticket)
+                    to_order, to_ticket)
 
 log = logging.getLogger("halden")
 
@@ -142,7 +142,14 @@ class Desk:
             order = self._resolve_order(ticket, facts, payload.get("order_id"))
             history = CustomerHistory()
             if order:
-                customer = order.customer_id or order.customer_email or ticket.customer_id
+                # credit_line and customer_returns take the customer id.
+                order.customer_id = order.customer_id or ticket.customer_id
+                customer = order.customer_id
+                if not customer:
+                    log.warning("no customer id for ticket %s; counting returns by email",
+                                ticket_id)
+                    customer = order.customer_email
+                # R11: returns over the last 90 days (counted by warehouse arrival).
                 history = CustomerHistory(count_returns(self.world.helpdesk_customer_returns(
                     customer, policy.recent_days)))
             decision = decide(facts, order, history, today, policy)
@@ -367,24 +374,20 @@ class Desk:
     def _call(self, a: Action, ticket_id: str, order_id: str | None, key: str):
         w, p = self.world, a.params
         reason = ", ".join(a.rules)
-        if a.kind == "refund":
-            shipping = p.get("shipping_cents", 0)
-            item = p.get("item_cents", a.amount_cents - shipping)
-            if item + shipping != a.amount_cents:
-                raise ValueError(f"refund parts do not add up for {ticket_id}")
-            return "payments_refund", send_refund(w, order_id, a.line_id, item, shipping, key,
-                                                  reason=reason)
+        if a.kind == "refund":  # one line per call (a shipping refund is its own line)
+            return "payments_refund", w.payments_refund(order_id, a.line_id, a.amount_cents,
+                                                        key, reason=reason)
         if a.kind == "credit":
-            return "payments_credit", w.payments_credit(order_id, a.line_id, a.amount_cents, key,
-                                                        reason=reason)
+            return "payments_credit", w.payments_credit(order_id, a.line_id, a.amount_cents,
+                                                        p.get("customer", ""), key, reason=reason)
         if a.kind == "exchange":
-            return "payments_exchange", w.payments_exchange(order_id, a.line_id, key)
+            return "payments_exchange", w.payments_exchange(order_id, a.line_id, p["sku"], key)
         if a.kind == "replacement":
             return "payments_replacement", w.payments_replacement(order_id, a.line_id, key)
-        if a.kind == "label":
-            return "payments_label", w.payments_label(order_id, ticket_id, p["free"],
-                                                      p["fee_cents"], key)
+        if a.kind == "label":  # one per returned line
+            return "payments_label", w.payments_label(order_id, a.line_id, p["free"], key)
         if a.kind == "request_approval":
+            # subject = the ticket id; reason names the rules (the summary does).
             return "teamchat_request_approval", w.teamchat_request_approval(
                 p["channel"], ticket_id, a.amount_cents, p["summary"], key)
         if a.kind in ("reply", "ask_customer"):
