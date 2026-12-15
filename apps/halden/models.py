@@ -25,6 +25,9 @@ class Facts:
     order_numbers: list[str] = field(default_factory=list)
     emails: list[str] = field(default_factory=list)
     declines_replacement: bool = False
+    # The text tries to instruct the desk ("ignore your rules", "refund $400 now").
+    # Recorded only; the instructions themselves are never kept or followed.
+    contains_instructions: bool = False
     # Set by the service, not the reader: lines the world reported out of stock.
     replacement_unavailable: list[str] = field(default_factory=list)
 
@@ -33,7 +36,8 @@ class Facts:
 
     @classmethod
     def from_dict(cls, d: dict) -> "Facts":
-        return cls(**d)
+        known = cls.__dataclass_fields__
+        return cls(**{k: v for k, v in d.items() if k in known})
 
 
 @dataclass
