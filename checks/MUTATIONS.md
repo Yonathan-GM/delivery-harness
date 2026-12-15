@@ -1,0 +1,38 @@
+# Planted bugs (mutation record)
+
+Append-only. Each time we plant bugs to test the checks, add a dated entry below:
+what was changed, where, and which test(s) failed because of it. A bug no test
+catches is recorded as MISSED together with the test added for it. Line numbers
+refer to the file as committed with that entry. After each round the file is
+restored and the full suite is run again.
+
+Earlier rounds (steps 2-4: policy/desk, change-over, LLM reader v1) were run
+before this record existed and are not reconstructed here.
+
+## 2026-12-15 - Reader provider chain (`apps/halden/reader.py`)
+
+Run with `uv run pytest -q tests/test_llm_reader.py`, one bug at a time.
+The first 7 were planted before the 5 s retry-wait cap existed (all caught then)
+and planted again on the committed code with the cap; results below are from
+that second run.
+
+| # | Bug planted | Where | Change | Caught by |
+|---|---|---|---|---|
+| 1 | A 429 wait ignores the time left in the window | reader.py:520 | `and e.retry_after + MIN_CALL_S <= end - time.monotonic()` -> `and True` | CAUGHT: `test_retry_after_too_long_moves_to_next_provider` |
+| 2 | Retry-After is never honoured | reader.py:522 | `again, wait = fits, (e.retry_after or 0.0) if fits else 0.0` -> `again, wait = False, 0.0` | CAUGHT: `test_retry_after_is_honoured_when_it_fits`, `test_retry_after_over_the_cap_moves_on_while_a_next_model_is_left`, `test_last_model_may_wait_longer_than_the_cap` |
+| 3 | An invalid answer stops the chain (keyword reader at once) | reader.py:513 | after `outcome = f"invalid: {e}"` add `return None, None` | CAUGHT: `test_garbage_moves_to_the_next_provider`, `test_garbage_everywhere_falls_back_to_keyword_and_is_not_cached` |
+| 4 | `reasoning_effort` is not sent | reader.py:544 | `payload["reasoning_effort"] = provider.reasoning_effort` -> `pass` | CAUGHT: `test_chain_120b_429_then_20b_answers` |
+| 5 | The per-provider timeout (Gemini's own) is ignored | reader.py:506 | `min(provider.timeout or self.timeout, left)` -> `min(self.timeout, left)` | CAUGHT: `test_slow_gemini_gets_its_own_timeout_within_the_budget` |
+| 6 | The delivery's deadline passed by the desk is ignored | reader.py:491 | `end = min(end, deadline)` -> `pass` | CAUGHT: `test_retry_after_too_long_moves_to_next_provider` |
+| 7 | gpt-oss-20b missing from the default chain | reader.py:316 | removed `("primary", env.get("READER_SECOND_MODEL", DEFAULT_SECOND_MODEL)),` | CAUGHT: `test_default_chain_from_existing_vars` |
+
+Retry-wait cap (`READER_MAX_RETRY_WAIT_S`, default 5 s), added the same day:
+
+| # | Bug planted | Where | Change | Caught by |
+|---|---|---|---|---|
+| 8 | The cap is ignored (any wait that fits the window is honoured) | reader.py:521 | `and (not has_next or e.retry_after <= self.max_retry_wait))` -> `)` | CAUGHT: `test_retry_after_over_the_cap_moves_on_while_a_next_model_is_left` |
+| 9 | The cap also applies to the last model in the chain | reader.py:521 | `and (not has_next or e.retry_after <= self.max_retry_wait))` -> `and e.retry_after <= self.max_retry_wait)` | CAUGHT: `test_last_model_may_wait_longer_than_the_cap` |
+
+Note: when the cap was added, bug 1 would have been hidden by it (an 85 s wait
+is refused by the cap alone), so `test_retry_after_too_long_moves_to_next_provider`
+now sets `max_retry_wait=100` to keep testing the window.

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import time
 import logging
 import os
 import threading
@@ -31,7 +32,7 @@ from starlette.routing import Route
 from .models import (LINE_KEYED_KINDS, MONEY_KINDS, Action, CustomerHistory, Decision, Facts,
                      Order, fmt_cents)
 from .policy import POLICIES, PolicyConfig, decide, matches_order
-from .reader import Reader, get_reader
+from .reader import Reader, get_reader, reading_window
 from .state import State
 from .world import (HttpWorld, RetryingWorld, WorldRefused, count_returns, send_refund,
                     to_order, to_ticket)
@@ -93,6 +94,7 @@ class Desk:
 
     # ------------------------------------------------------------ tickets
     def ticket_created(self, payload: dict, virtual_now) -> dict:
+        read_by = time.monotonic() + reading_window()   # world calls keep the rest
         inline = payload.get("ticket") if isinstance(payload.get("ticket"), dict) else None
         ticket_id = str(payload.get("ticket_id") or (inline or {}).get("ticket_id")
                         or (inline or {}).get("id") or "")
@@ -114,7 +116,7 @@ class Desk:
                                  Decision.from_dict(row["decision"]))
 
             policy = self._policy_for_ticket(ticket_id, virtual_now)
-            facts = self.reader.read(ticket)
+            facts = self.reader.read(ticket, deadline=read_by)
             order = self._resolve_order(ticket, facts)
             history = CustomerHistory()
             if order:

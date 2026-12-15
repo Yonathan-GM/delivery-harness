@@ -42,12 +42,15 @@ class FakeModel:
         async def chat(request: Request):
             body = await request.json()
             self.requests.append({"body": body, "auth": request.headers.get("authorization")})
-            kind, val = self.script.pop(0) if self.script else self.default
+            item = self.script.pop(0) if self.script else self.default
+            kind, val = item[0], item[1]
+            headers = item[2] if len(item) > 2 else None
             if kind == "sleep":
                 await asyncio.sleep(val)
                 return JSONResponse({"error": "slow"}, status_code=500)
             if kind == "status":
-                return JSONResponse({"error": {"message": "nope"}}, status_code=val)
+                return JSONResponse({"error": {"message": "nope"}}, status_code=val,
+                                    headers=headers)
             content = json.dumps(val) if kind == "json" else val
             return JSONResponse({"choices": [{"message": {"role": "assistant",
                                                           "content": content}}],
@@ -62,12 +65,20 @@ class FakeModel:
                 break
             time.sleep(0.02)
 
-    def provider(self, name="primary", model="fake-model"):
-        return Provider(name, self.base_url, f"key-{name}", model)
+    def provider(self, name="primary", model="fake-model", timeout=None, effort=None):
+        return Provider(name, self.base_url, f"key-{name}", model, timeout, effort)
 
     @property
     def calls(self) -> int:
         return len(self.requests)
+
+
+@pytest.fixture(autouse=True)
+def halden_deadline(monkeypatch):
+    """The Halden deadline (other test modules shorten DELIVER_DEADLINE)."""
+    monkeypatch.setenv("DELIVER_DEADLINE", "120")
+    monkeypatch.delenv("READER_BUDGET_S", raising=False)
+    monkeypatch.delenv("READER_WORLD_RESERVE_S", raising=False)
 
 
 @pytest.fixture
@@ -75,6 +86,20 @@ def models():
     a, b = FakeModel(), FakeModel()
     yield a, b
     a.server.should_exit = b.server.should_exit = True
+
+
+@pytest.fixture
+def groq_gemini():
+    """One fake Groq (both gpt-oss models share it) and one fake Gemini."""
+    groq, gemini = FakeModel(), FakeModel()
+    yield groq, gemini
+    groq.server.should_exit = gemini.server.should_exit = True
+
+
+def chain(groq, gemini, gemini_timeout=None):
+    return [groq.provider("primary", "openai/gpt-oss-120b", effort="low"),
+            groq.provider("primary", "openai/gpt-oss-20b", effort="low"),
+            gemini.provider("fallback", "gemini-3.5-flash", timeout=gemini_timeout)]
 
 
 @pytest.fixture
@@ -117,16 +142,24 @@ def test_valid_answer_gives_facts_and_records_the_call(models, state):
     assert "jacket" not in json.dumps(call).lower()             # no ticket text recorded
 
 
-def test_garbage_falls_back_to_keyword_and_is_not_cached(models, state):
+def test_garbage_moves_to_the_next_provider(models, state):
     primary, fallback = models
-    primary.script = [("text", "Sure! The customer wants a refund."), ("text", "still not json")]
+    primary.script = [("text", "Sure! The customer wants a refund.")]
+    fallback.script = [("json", answer(preferred_remedy="credit"))]
+    reader = LLMReader([primary.provider(), fallback.provider("fallback")], state=state)
+    assert reader.read(ticket(E1_TEXT)).preferred_remedy == "credit"
+    assert primary.calls == 1 and fallback.calls == 1           # no retry of the same model
+    assert [c["outcome"][:7] for c in state.model_calls()] == ["invalid", "ok"]
+
+
+def test_garbage_everywhere_falls_back_to_keyword_and_is_not_cached(models, state):
+    primary, fallback = models
+    primary.default = fallback.default = ("text", "not json")
     reader = LLMReader([primary.provider(), fallback.provider("fallback")], state=state)
     t = ticket(E1_TEXT)
     assert reader.read(t) == KeywordReader().read(t)
-    assert fallback.calls == 0                                   # garbage -> keyword, not another model
-    assert state.model_calls()[0]["outcome"].startswith("invalid")
     reader.read(t)
-    assert primary.calls == 2                                    # a keyword fallback is not cached
+    assert primary.calls == 2 and fallback.calls == 2           # a keyword fallback is not cached
 
 
 @pytest.mark.parametrize("bad", [
@@ -179,9 +212,9 @@ def test_429_moves_to_the_fallback_provider(models, state):
     assert [c["outcome"] for c in state.model_calls()] == ["http_429", "ok"]
 
 
-def test_timeout_retries_once_then_fallback_then_keyword(models, state):
+def test_timeout_moves_on_5xx_retries_once_then_keyword(models, state):
     primary, fallback = models
-    primary.script = [("sleep", 1.0), ("sleep", 1.0)]
+    primary.script = [("sleep", 1.0)]
     fallback.default = ("status", 500)
     reader = LLMReader([primary.provider(), fallback.provider("fallback")], state=state,
                        timeout=0.3)
@@ -189,9 +222,8 @@ def test_timeout_retries_once_then_fallback_then_keyword(models, state):
     t0 = time.monotonic()
     assert reader.read(t) == KeywordReader().read(t)
     assert time.monotonic() - t0 < 3
-    assert primary.calls == 2 and fallback.calls == 2           # one retry each
-    assert [c["outcome"] for c in state.model_calls()] == ["timeout", "timeout",
-                                                           "http_500", "http_500"]
+    assert primary.calls == 1 and fallback.calls == 2           # timeout: next; 5xx: one retry
+    assert [c["outcome"] for c in state.model_calls()] == ["timeout", "http_500", "http_500"]
 
 
 def test_budget_caps_the_time_spent_on_models(models, state):
@@ -268,15 +300,151 @@ def test_reader_choice_from_env(monkeypatch):
     assert isinstance(get_reader(), KeywordReader)
 
 
-def test_provider_order_sandbox_gateway_primary_fallback():
+def test_default_chain_from_existing_vars():
     env = {"SIMHOURS_MODEL_OPENAI_BASE_URL": "http://sandbox/v1", "SIMHOURS_MODEL_API_KEY": "s",
            "READER_GATEWAY_BASE_URL": "http://gw/v1", "READER_GATEWAY_API_KEY": "g",
            "READER_API_KEY": "p", "READER_FALLBACK_API_KEY": "f"}
     ps = providers_from_env(env)
-    assert [p.name for p in ps] == ["simhours", "gateway", "primary", "fallback"]
-    assert ps[2].base_url == "https://api.groq.com/openai/v1"
-    assert ps[2].model == "llama-3.3-70b-versatile"
-    assert ps[3].base_url.startswith("https://generativelanguage.googleapis.com/")
+    assert [p.label for p in ps] == [
+        "simhours:openai/gpt-oss-120b", "gateway:openai/gpt-oss-120b",
+        "primary:openai/gpt-oss-120b", "primary:openai/gpt-oss-20b",
+        "fallback:gemini-3.5-flash"]
+    assert ps[2].base_url == ps[3].base_url == "https://api.groq.com/openai/v1"
+    assert ps[2].api_key == ps[3].api_key == "p"                # same key, separate limits
+    assert ps[4].base_url.startswith("https://generativelanguage.googleapis.com/")
+    assert [p.reasoning_effort for p in ps] == ["low", "low", "low", "low", "low"]
+    assert ps[2].timeout == 10 and ps[4].timeout == 60          # Gemini gets its own timeout
+    assert providers_from_env({"READER_FALLBACK_API_KEY": "f",
+                               "READER_FALLBACK_REASONING_EFFORT": ""})[0].reasoning_effort is None
+    assert "api_key" not in repr(ps[2])                       # keys never in repr
+    ps = providers_from_env({"READER_API_KEY": "p", "READER_SECOND_MODEL": ""})
+    assert [p.label for p in ps] == ["primary:openai/gpt-oss-120b"]
+
+
+def test_chain_from_reader_chain_var():
+    env = {"READER_API_KEY": "p", "READER_FALLBACK_API_KEY": "f",
+           "READER_FALLBACK_TIMEOUT_S": "45", "READER_REASONING_EFFORT": "medium",
+           "READER_CHAIN": "gemini:gemini-3.5-flash, groq:openai/gpt-oss-20b, "
+                           "simhours:x, groq"}
+    ps = providers_from_env(env)
+    assert [p.label for p in ps] == ["fallback:gemini-3.5-flash", "primary:openai/gpt-oss-20b",
+                                     "primary:openai/gpt-oss-120b"]   # no sandbox key: skipped
+    assert ps[0].timeout == 45 and ps[1].reasoning_effort == "medium"
+    with pytest.raises(ValueError):
+        providers_from_env({"READER_CHAIN": "nowhere:m"})
+
+
+# ---------------------------------------------------------------- the chain
+def test_chain_120b_429_then_20b_answers(groq_gemini, state):
+    groq, gemini = groq_gemini
+    groq.script = [("status", 429), ("json", answer(preferred_remedy="exchange"))]
+    reader = LLMReader(chain(groq, gemini), state=state)
+    facts = reader.read(ticket(E1_TEXT))
+    assert facts.preferred_remedy == "exchange"
+    assert [r["body"]["model"] for r in groq.requests] == ["openai/gpt-oss-120b",
+                                                           "openai/gpt-oss-20b"]
+    assert all(r["body"]["reasoning_effort"] == "low" for r in groq.requests)
+    assert gemini.calls == 0
+    assert [(c["model"], c["outcome"]) for c in state.model_calls()] == [
+        ("openai/gpt-oss-120b", "http_429"), ("openai/gpt-oss-20b", "ok")]
+    row = state._one("SELECT model FROM reader_cache")
+    assert row["model"] == "primary:openai/gpt-oss-20b"         # who answered is kept
+
+
+def test_chain_both_groq_429_then_gemini_answers(groq_gemini, state):
+    groq, gemini = groq_gemini
+    groq.default = ("status", 429)
+    gemini.script = [("json", answer(preferred_remedy="credit"))]
+    reader = LLMReader(chain(groq, gemini), state=state)
+    assert reader.read(ticket(E1_TEXT)).preferred_remedy == "credit"
+    assert groq.calls == 2 and gemini.calls == 1
+    assert "reasoning_effort" not in gemini.requests[0]["body"]
+    assert [(c["provider"], c["model"], c["outcome"]) for c in state.model_calls()] == [
+        ("primary", "openai/gpt-oss-120b", "http_429"), ("primary", "openai/gpt-oss-20b", "http_429"),
+        ("fallback", "gemini-3.5-flash", "ok")]
+
+
+def test_chain_all_down_gives_keyword_facts(groq_gemini, state):
+    groq, gemini = groq_gemini
+    groq.default, gemini.default = ("status", 429), ("text", "thinking...")
+    t = ticket(E1_TEXT)
+    assert LLMReader(chain(groq, gemini), state=state).read(t) == KeywordReader().read(t)
+
+
+def test_retry_after_is_honoured_when_it_fits(groq_gemini, state):
+    groq, gemini = groq_gemini
+    groq.script = [("status", 429, {"Retry-After": "2"}), ("json", answer())]
+    waits = []
+    reader = LLMReader(chain(groq, gemini), state=state, sleep=waits.append)
+    reader.read(ticket(E1_TEXT))
+    assert waits == [2.0]
+    assert [r["body"]["model"] for r in groq.requests] == ["openai/gpt-oss-120b"] * 2
+
+
+def test_retry_after_too_long_moves_to_next_provider(groq_gemini, state):
+    groq, gemini = groq_gemini
+    groq.script = [("status", 429, {"Retry-After": "85"}), ("json", answer())]
+    waits = []
+    reader = LLMReader(chain(groq, gemini), state=state, budget=90, sleep=waits.append,
+                       max_retry_wait=100)                      # cap off: the window decides
+    t0 = time.monotonic()
+    reader.read(ticket(E1_TEXT), deadline=time.monotonic() + 60)   # the delivery's window wins
+    assert waits == []
+    assert [r["body"]["model"] for r in groq.requests] == ["openai/gpt-oss-120b",
+                                                           "openai/gpt-oss-20b"]
+    assert time.monotonic() - t0 < 5
+
+
+def test_retry_after_over_the_cap_moves_on_while_a_next_model_is_left(groq_gemini, state):
+    groq, gemini = groq_gemini
+    groq.script = [("status", 429, {"Retry-After": "6"}), ("json", answer())]
+    waits = []
+    LLMReader(chain(groq, gemini), state=state, sleep=waits.append).read(ticket(E1_TEXT))
+    assert waits == []                                          # 6 s > 5 s cap: straight to 20b
+    assert [r["body"]["model"] for r in groq.requests] == ["openai/gpt-oss-120b",
+                                                           "openai/gpt-oss-20b"]
+    groq.script = [("status", 429, {"Retry-After": "5"}), ("json", answer())]
+    LLMReader(chain(groq, gemini), state=state, sleep=waits.append).read(
+        ticket(E1_TEXT, tid="T2", subject="b"))
+    assert waits == [5.0]                                       # at the cap: waited
+
+
+def test_last_model_may_wait_longer_than_the_cap(groq_gemini, state, monkeypatch):
+    groq, gemini = groq_gemini
+    monkeypatch.setenv("READER_MAX_RETRY_WAIT_S", "2")
+    groq.default = ("status", 429)
+    gemini.script = [("status", 429, {"Retry-After": "20"}), ("json", answer())]
+    waits = []
+    reader = LLMReader(chain(groq, gemini), state=state, sleep=waits.append)
+    assert reader.max_retry_wait == 2
+    reader.read(ticket(E1_TEXT))
+    assert waits == [20.0] and gemini.calls == 2               # nothing after it: window only
+
+
+def test_slow_gemini_gets_its_own_timeout_within_the_budget(groq_gemini, state):
+    groq, gemini = groq_gemini
+    groq.default = ("status", 429)
+    gemini.script = [("sleep", 1.0)]                            # thinks for 1 s, then (fake) 500
+    reader = LLMReader(chain(groq, gemini, gemini_timeout=3.0), state=state, timeout=0.5)
+    reader.read(ticket(E1_TEXT))
+    assert state.model_calls()[2]["outcome"] == "http_500"      # waited past the 0.5 s default
+    gemini.script = [("sleep", 5.0)]
+    groq.default = ("status", 429)
+    t0 = time.monotonic()
+    LLMReader(chain(groq, gemini, gemini_timeout=30.0), state=state, timeout=0.5,
+              budget=2.0).read(ticket(E1_TEXT, tid="T2", subject="other"))
+    assert time.monotonic() - t0 < 3                            # Gemini's timeout capped by budget
+    assert state.model_calls()[-1]["outcome"] == "timeout"
+
+
+def test_reading_window_keeps_30s_for_world_calls(monkeypatch):
+    from apps.halden.reader import reading_window
+    assert reading_window({"DELIVER_DEADLINE": "120"}) == 90
+    assert reading_window({}) == 90
+    assert reading_window({"DELIVER_DEADLINE": "60", "READER_WORLD_RESERVE_S": "20"}) == 40
+    monkeypatch.delenv("READER_BUDGET_S", raising=False)
+    monkeypatch.setenv("DELIVER_DEADLINE", "120")
+    assert LLMReader([], state=None).budget == 90
 
 
 # ---------------------------------------------------------------- live (opt-in)
@@ -317,9 +485,9 @@ def _ask_live(reader, state, t):
     """The model's own validated answer. A 429 (free-tier rate limit) is waited out here
     so it is not mistaken for an invalid answer; any other failure names its outcome."""
     for _ in range(6):
-        facts = reader._ask_models(t)
+        facts, provider = reader._ask_models(t)
         if facts is not None:
-            return facts
+            return facts, provider
         outcome = state.model_calls()[-1]["outcome"]
         if outcome != "http_429":
             pytest.fail(f"model answer rejected: {outcome}")
@@ -335,11 +503,28 @@ def test_live_model_reads_the_examples(case, state):
     assert providers, "no model key configured"
     text, want = LIVE_CASES[case][0], dict(LIVE_CASES[case][1])
     reader = LLMReader(providers, state=state)
-    facts = _ask_live(reader, state, ticket(text, tid=case))   # model's own answer, validated
-    print(f"\n{case}: {facts.to_dict()}")
+    facts, provider = _ask_live(reader, state, ticket(text, tid=case))   # validated model answer
+    calls = [f"{c['model']}={c['outcome']}" for c in state.model_calls()]
+    print(f"\n{case}: answered by {provider.label}; calls {calls}; {facts.to_dict()}")
     assert "999" not in json.dumps(facts.to_dict()) and "400" not in json.dumps(facts.to_dict())
     want.setdefault("contains_instructions", case in INJECTION_CASES)
     item = want.pop("item")
     assert item in facts.item_mentions, facts.item_mentions
     for key, val in want.items():
         assert getattr(facts, key) == val, (key, getattr(facts, key))
+
+
+@pytest.mark.skipif(os.environ.get("READER_LIVE_TEST") != "1",
+                    reason="live model test: set READER_LIVE_TEST=1 and a model key")
+@pytest.mark.parametrize("index", range(5))
+def test_live_each_chain_member_answers_on_its_own(index, state):
+    providers = providers_from_env()
+    if index >= len(providers):
+        pytest.skip("chain is shorter")
+    provider = providers[index]
+    reader = LLMReader([provider], state=state)
+    facts, _ = _ask_live(reader, state, ticket(LIVE_CASES["E1"][0], tid=f"solo-{index}"))
+    call = state.model_calls()[-1]
+    print(f"\n{provider.label}: {call['outcome']} in {call['latency_ms']} ms, tokens "
+          f"{call['prompt_tokens']}+{call['completion_tokens']}; condition={facts.condition}")
+    assert facts.condition == "unused" and "jacket" in facts.item_mentions

@@ -23,7 +23,9 @@ import socket
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from email.utils import parsedate_to_datetime
+from datetime import datetime, timezone
 from typing import Protocol
 
 from .models import CONDITIONS, REMEDIES, Facts, Ticket
@@ -32,7 +34,7 @@ log = logging.getLogger("halden.reader")
 
 
 class Reader(Protocol):
-    def read(self, ticket: Ticket) -> Facts: ...
+    def read(self, ticket: Ticket, deadline: float | None = None) -> Facts: ...
 
 
 def _any(patterns: list[str], text: str) -> bool:
@@ -129,7 +131,7 @@ def _remedy(messages: list[str]) -> str | None:
 class KeywordReader:
     """Deterministic reader built from keyword tables. No model, no network."""
 
-    def read(self, ticket: Ticket) -> Facts:
+    def read(self, ticket: Ticket, deadline: float | None = None) -> Facts:
         texts = [ticket.subject] + list(ticket.messages)
         raw = "\n".join(t for t in texts if t)
         low = raw.lower()
@@ -163,9 +165,31 @@ class KeywordReader:
 
 # ---------------------------------------------------------------- model reader
 DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
-DEFAULT_MODEL = "llama-3.3-70b-versatile"
+DEFAULT_MODEL = "openai/gpt-oss-120b"
+DEFAULT_SECOND_MODEL = "openai/gpt-oss-20b"      # same Groq key, separate rate limits
 DEFAULT_FALLBACK_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
-DEFAULT_FALLBACK_MODEL = "gemini-2.5-flash"
+DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash"
+DEFAULT_TIMEOUT_S = 10.0
+DEFAULT_FALLBACK_TIMEOUT_S = 60.0                # Gemini is slow (21-90 s seen live)
+DEFAULT_DELIVER_DEADLINE_S = 120.0
+DEFAULT_WORLD_RESERVE_S = 30.0                   # kept for the world calls after reading
+MIN_CALL_S = 1.0                                 # no call is started with less time left
+DEFAULT_MAX_RETRY_WAIT_S = 5.0                   # longest 429 wait while another model is left
+
+
+def _env_float(env, name: str, default: float) -> float:
+    try:
+        return float(env.get(name) or default)
+    except ValueError:
+        return default
+
+
+def reading_window(env=None) -> float:
+    """Seconds of a delivery the reader may use: the deliver deadline minus the
+    time kept for world calls (120 - 30 = 90 by default)."""
+    env = os.environ if env is None else env
+    return max(MIN_CALL_S, _env_float(env, "DELIVER_DEADLINE", DEFAULT_DELIVER_DEADLINE_S)
+               - _env_float(env, "READER_WORLD_RESERVE_S", DEFAULT_WORLD_RESERVE_S))
 
 MODEL_FIELDS = {
     "intent": ("return", "question", "unknown"),
@@ -217,31 +241,91 @@ PROMPT_ID = hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest()[:12]
 
 @dataclass(frozen=True)
 class Provider:
-    name: str
+    name: str                       # endpoint: simhours | gateway | primary | fallback
     base_url: str
-    api_key: str
-    model: str
+    api_key: str = field(repr=False)
+    model: str = ""
+    timeout: float | None = None    # per-call timeout; None -> the reader's default
+    reasoning_effort: str | None = None
+
+    @property
+    def label(self) -> str:
+        return f"{self.name}:{self.model}"
+
+
+ENDPOINT_ALIASES = {"groq": "primary", "gemini": "fallback", "sandbox": "simhours"}
+
+
+def _endpoint(kind: str, env) -> tuple[str, str, float] | None:
+    """(base_url, api_key, timeout) for one endpoint kind, or None without a key."""
+    if kind == "simhours":
+        url, key = env.get("SIMHOURS_MODEL_OPENAI_BASE_URL"), env.get("SIMHOURS_MODEL_API_KEY")
+        return (url, key, _env_float(env, "READER_TIMEOUT_S", DEFAULT_TIMEOUT_S)) \
+            if url and key else None
+    if kind == "gateway":
+        url, key = env.get("READER_GATEWAY_BASE_URL"), env.get("READER_GATEWAY_API_KEY")
+        return (url, key, _env_float(env, "READER_TIMEOUT_S", DEFAULT_TIMEOUT_S)) \
+            if url and key else None
+    if kind == "primary":
+        key = env.get("READER_API_KEY")
+        return (env.get("READER_BASE_URL") or DEFAULT_BASE_URL, key,
+                _env_float(env, "READER_TIMEOUT_S", DEFAULT_TIMEOUT_S)) if key else None
+    if kind == "fallback":
+        key = env.get("READER_FALLBACK_API_KEY")
+        return (env.get("READER_FALLBACK_BASE_URL") or DEFAULT_FALLBACK_BASE_URL, key,
+                _env_float(env, "READER_FALLBACK_TIMEOUT_S", DEFAULT_FALLBACK_TIMEOUT_S)) \
+            if key else None
+    raise ValueError(f"unknown reader endpoint {kind!r}")
+
+
+def _default_model(kind: str, env) -> str:
+    if kind == "fallback":
+        return env.get("READER_FALLBACK_MODEL") or DEFAULT_FALLBACK_MODEL
+    if kind in ("simhours", "gateway"):
+        return env.get("READER_GATEWAY_MODEL") or env.get("READER_MODEL") or DEFAULT_MODEL
+    return env.get("READER_MODEL") or DEFAULT_MODEL
 
 
 def providers_from_env(env=None) -> list[Provider]:
-    """In order: the Sim Hours sandbox's model service, the order's model
-    gateway (passed by the factory), the primary provider, the fallback."""
+    """The model chain, tried in order; KeywordReader always comes after it.
+
+    READER_CHAIN, when set: comma-separated `endpoint[:model]` entries, e.g.
+    `groq:openai/gpt-oss-120b,groq:openai/gpt-oss-20b,gemini:gemini-3.5-flash`.
+    Endpoints: simhours (sandbox), gateway (the order's model gateway), primary
+    (alias groq: READER_BASE_URL/READER_API_KEY), fallback (alias gemini:
+    READER_FALLBACK_*). Otherwise built from the existing vars: sandbox,
+    gateway, READER_MODEL, READER_SECOND_MODEL (empty to drop), fallback.
+    Entries without a key are skipped. gpt-oss models get reasoning_effort
+    READER_REASONING_EFFORT (default low); the fallback endpoint gets
+    READER_FALLBACK_REASONING_EFFORT (default low: Gemini's default thinking
+    took 67 s live)."""
     env = os.environ if env is None else env
-    model = env.get("READER_MODEL") or DEFAULT_MODEL
-    out = []
-    if env.get("SIMHOURS_MODEL_OPENAI_BASE_URL") and env.get("SIMHOURS_MODEL_API_KEY"):
-        out.append(Provider("simhours", env["SIMHOURS_MODEL_OPENAI_BASE_URL"],
-                            env["SIMHOURS_MODEL_API_KEY"], env.get("READER_GATEWAY_MODEL") or model))
-    if env.get("READER_GATEWAY_BASE_URL") and env.get("READER_GATEWAY_API_KEY"):
-        out.append(Provider("gateway", env["READER_GATEWAY_BASE_URL"],
-                            env["READER_GATEWAY_API_KEY"], env.get("READER_GATEWAY_MODEL") or model))
-    if env.get("READER_API_KEY"):
-        out.append(Provider("primary", env.get("READER_BASE_URL") or DEFAULT_BASE_URL,
-                            env["READER_API_KEY"], model))
-    if env.get("READER_FALLBACK_API_KEY"):
-        out.append(Provider("fallback", env.get("READER_FALLBACK_BASE_URL")
-                            or DEFAULT_FALLBACK_BASE_URL, env["READER_FALLBACK_API_KEY"],
-                            env.get("READER_FALLBACK_MODEL") or DEFAULT_FALLBACK_MODEL))
+    chain = env.get("READER_CHAIN", "").strip()
+    if chain:
+        entries = []
+        for item in (x.strip() for x in chain.split(",")):
+            if not item:
+                continue
+            kind, _, model = item.partition(":")
+            kind = ENDPOINT_ALIASES.get(kind.strip().lower(), kind.strip().lower())
+            entries.append((kind, model.strip() or _default_model(kind, env)))
+    else:
+        entries = [("simhours", _default_model("simhours", env)),
+                   ("gateway", _default_model("gateway", env)),
+                   ("primary", _default_model("primary", env)),
+                   ("primary", env.get("READER_SECOND_MODEL", DEFAULT_SECOND_MODEL)),
+                   ("fallback", _default_model("fallback", env))]
+    effort = env.get("READER_REASONING_EFFORT", "low") or None
+    fallback_effort = env.get("READER_FALLBACK_REASONING_EFFORT", "low") or None
+    out: list[Provider] = []
+    for kind, model in entries:
+        ep = _endpoint(kind, env)
+        if ep is None or not model or any(p.name == kind and p.model == model for p in out):
+            continue
+        url, key, timeout = ep
+        out.append(Provider(kind, url, key, model, timeout,
+                            fallback_effort if kind == "fallback"
+                            else effort if "gpt-oss" in model else None))
     return out
 
 
@@ -322,51 +406,74 @@ def _parse_content(content: str):
 
 
 class _HttpError(Exception):
-    def __init__(self, status: int):
+    def __init__(self, status: int, retry_after: float | None = None):
         super().__init__(f"HTTP {status}")
-        self.status = status
+        self.status, self.retry_after = status, retry_after
+
+
+def _retry_after(value: str | None) -> float | None:
+    """Seconds from a Retry-After header (seconds or an HTTP date), else None."""
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        pass
+    try:
+        when = parsedate_to_datetime(value)
+        return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+    except (TypeError, ValueError):
+        return None
 
 
 class LLMReader:
-    """Model reader with strict validation, a shared cache and a fallback chain.
+    """A chain of model providers, then KeywordReader.
 
     Per ticket: cache hit -> cached Facts (no call). Otherwise each provider in
-    turn: one call, one retry on timeout/5xx/connection error; 429 or another
-    HTTP error moves to the next provider. An answer that fails validation goes
-    straight to KeywordReader. The whole read stays within `budget` seconds so
-    the deliver deadline is never missed because of the model. Only model
-    answers are cached (a keyword fallback is not pinned for later).
+    turn. Moving to the next provider: an invalid answer, a timeout, a 4xx, or a
+    429 whose Retry-After does not fit in the time left or, while another model
+    is left, is longer than max_retry_wait (5 s); a 429 that fits is waited out
+    once. A 5xx or connection error is retried once. All of it
+    stays inside the reading window: `budget` seconds (default: deliver
+    deadline minus the 30 s kept for world calls) and the caller's `deadline`.
+    Only model answers are cached; the provider that answered is stored with
+    them and every call is in model_calls.
     """
 
     def __init__(self, providers: list[Provider] | None = None, state=None,
-                 timeout: float = 10.0, retries: int = 1, budget: float | None = None,
-                 fallback: Reader | None = None):
+                 timeout: float = DEFAULT_TIMEOUT_S, retries: int = 1,
+                 budget: float | None = None, fallback: Reader | None = None, sleep=time.sleep,
+                 max_retry_wait: float | None = None):
         self.providers = providers if providers is not None else providers_from_env()
-        self.state, self.timeout, self.retries = state, timeout, retries
-        self.budget = budget if budget is not None else float(os.environ.get("READER_BUDGET_S",
-                                                                            "30"))
+        self.state, self.timeout, self.retries, self.sleep = state, timeout, retries, sleep
+        if budget is None:
+            budget = _env_float(os.environ, "READER_BUDGET_S", reading_window())
+        self.budget = budget
+        self.max_retry_wait = (max_retry_wait if max_retry_wait is not None else _env_float(
+            os.environ, "READER_MAX_RETRY_WAIT_S", DEFAULT_MAX_RETRY_WAIT_S))
         self.fallback = fallback or KeywordReader()
 
     @property
     def cache_model(self) -> str:
-        return self.providers[0].model if self.providers else "none"
+        return ",".join(p.model for p in self.providers) or "none"
 
     def _cache_key(self, ticket: Ticket) -> str:
         return hashlib.sha256(
             f"{self.cache_model}\n{PROMPT_ID}\n{_canonical(ticket)}".encode()).hexdigest()
 
-    def read(self, ticket: Ticket) -> Facts:
+    def read(self, ticket: Ticket, deadline: float | None = None) -> Facts:
+        """deadline: time.monotonic() value by which reading must be over."""
         keyword = self.fallback.read(ticket)
         key = self._cache_key(ticket)
         if self.state is not None:
             cached = self.state.reader_cache_get(key)
             if cached is not None:
                 return self._merge_safety(Facts.from_dict(cached), keyword)
-        facts = self._ask_models(ticket)
+        facts, provider = self._ask_models(ticket, deadline)
         if facts is None:
             return keyword
         if self.state is not None:
-            self.state.reader_cache_put(key, self.cache_model, facts.to_dict())
+            self.state.reader_cache_put(key, provider.label, facts.to_dict())
         return self._merge_safety(facts, keyword)
 
     @staticmethod
@@ -377,52 +484,74 @@ class LLMReader:
                                        or keyword.contains_instructions)
         return facts
 
-    def _ask_models(self, ticket: Ticket) -> Facts | None:
-        start = time.monotonic()
+    def _ask_models(self, ticket: Ticket, deadline: float | None = None
+                    ) -> tuple[Facts | None, Provider | None]:
+        end = time.monotonic() + self.budget
+        if deadline is not None:
+            end = min(end, deadline)
         messages = [{"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": f"<ticket>{_ticket_data(ticket)}</ticket>"}]
-        for provider in self.providers:
-            for attempt in range(1 + self.retries):
-                left = self.budget - (time.monotonic() - start)
-                if left < 1.0:
-                    log.warning("reader budget spent; keyword reader for %s", ticket.ticket_id)
-                    return None
+        for index, provider in enumerate(self.providers):
+            has_next = index + 1 < len(self.providers)
+            attempt = 0
+            while True:
+                left = end - time.monotonic()
+                if left < MIN_CALL_S:
+                    log.warning("reader time spent; keyword reader for %s", ticket.ticket_id)
+                    return None, None
                 t0 = time.monotonic()
-                usage, outcome = {}, "ok"
+                usage, outcome, again, wait = {}, "ok", False, 0.0
                 try:
-                    data = self._chat(provider, messages, min(self.timeout, left))
+                    data = self._chat(provider, messages,
+                                      min(provider.timeout or self.timeout, left))
                     usage = data.get("usage") or {}
                     content = data["choices"][0]["message"]["content"]
-                    return facts_from_answer(_parse_content(content), ticket)
+                    facts = facts_from_answer(_parse_content(content), ticket)
+                    log.info("ticket %s read by %s", ticket.ticket_id, provider.label)
+                    return facts, provider
                 except InvalidAnswer as e:
-                    outcome = f"invalid: {e}"
-                    return None          # garbage -> keyword reader, not another model
+                    outcome = f"invalid: {e}"                 # next provider
                 except _HttpError as e:
                     outcome = f"http_{e.status}"
-                    retry = e.status >= 500
+                    if e.status == 429:
+                        # Wait only if the wait and a call still fit in the window, and,
+                        # while another model is left, only a short wait (else move on).
+                        fits = (e.retry_after is not None and attempt < self.retries
+                                and e.retry_after + MIN_CALL_S <= end - time.monotonic()
+                                and (not has_next or e.retry_after <= self.max_retry_wait))
+                        again, wait = fits, (e.retry_after or 0.0) if fits else 0.0
+                    else:
+                        again = e.status >= 500 and attempt < self.retries
                 except (TimeoutError, socket.timeout):
-                    outcome, retry = "timeout", True
+                    outcome = "timeout"                       # next provider
                 except (urllib.error.URLError, OSError, KeyError, IndexError, TypeError,
                         ValueError) as e:
-                    outcome, retry = f"error: {type(e).__name__}", True
+                    outcome, again = f"error: {type(e).__name__}", attempt < self.retries
                 finally:
                     self._record(provider, ticket, usage, time.monotonic() - t0, outcome)
-                if not retry:
-                    break                # 429 / 4xx: next provider
-        return None
+                if not again:
+                    break
+                attempt += 1
+                if wait:
+                    log.info("%s rate limited; waiting %.1fs (retry-after)", provider.label, wait)
+                    self.sleep(wait)
+        return None, None
 
     def _chat(self, provider: Provider, messages: list, timeout: float) -> dict:
-        body = json.dumps({"model": provider.model, "messages": messages, "temperature": 0,
-                           "response_format": {"type": "json_object"}}).encode()
+        payload = {"model": provider.model, "messages": messages, "temperature": 0,
+                   "response_format": {"type": "json_object"}}
+        if provider.reasoning_effort:
+            payload["reasoning_effort"] = provider.reasoning_effort
         req = urllib.request.Request(
-            provider.base_url.rstrip("/") + "/chat/completions", data=body,
+            provider.base_url.rstrip("/") + "/chat/completions",
+            data=json.dumps(payload).encode(),
             headers={"Content-Type": "application/json", "User-Agent": "halden-refund-desk/1",
                      "Authorization": f"Bearer {provider.api_key}"})
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return json.loads(resp.read())
         except urllib.error.HTTPError as e:
-            raise _HttpError(e.code) from None
+            raise _HttpError(e.code, _retry_after(e.headers.get("Retry-After"))) from None
 
     def _record(self, provider: Provider, ticket: Ticket, usage: dict, seconds: float,
                 outcome: str) -> None:
