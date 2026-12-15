@@ -69,7 +69,7 @@ def env(tmp_path_factory):
     async def on_order(order, product_id):
         orders.append((order["order_id"], product_id))
 
-    app = create_app(on_order=on_order, store=store, router=router)
+    app = create_app(on_order=on_order, store=store, router=router, secret=SECRET)
     serve(app, fd_port)
     return {"url": f"http://127.0.0.1:{fd_port}/mcp", "router": router, "calls": calls,
             "orders": orders, "v1": f"http://127.0.0.1:{v1_port}",

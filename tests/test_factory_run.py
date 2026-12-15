@@ -219,7 +219,7 @@ def _full_run(run: Run):
                      world=run.world_arg(), virtual_now="2026-12-14T08:00:00Z")
     pid = acc["product_id"]
     st = run.wait_state("ord-1")
-    assert st["release"]["version"] == "1.0.0" and st["release"]["commit_sha"] == head
+    assert st["release"] == "1.0.0"  # the guide: a version string, not an object
     [(name, args)] = run.factory_calls
     assert name == "mark_build_complete" and args["order_id"] == "ord-1"
     assert args["release"]["product_id"] == pid and args["release"]["commit_sha"] == head

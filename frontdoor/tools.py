@@ -27,7 +27,7 @@ def make_product_id(order: dict) -> str:
     return f"{slug[:30]}-{digest}"
 
 
-RELEASE_FIELDS = ("product_id", "version", "repo_url", "commit_sha", "notes")
+SUMMARY_MAX = 2000  # guide: summary <= 2,000 chars
 DELIVER_STATUSES = ("handled", "deferred", "rejected")
 
 
@@ -39,7 +39,7 @@ def deliver_output(request_id: str, result: dict) -> dict:
         "request_id": request_id,
         "status": status if status in DELIVER_STATUSES else "rejected",
         "served_by_version": str(result.get("served_by_version") or ""),
-        "summary": str(result.get("summary") or "")[:1000],
+        "summary": str(result.get("summary") or "")[:SUMMARY_MAX],
     }
 
 
@@ -108,9 +108,12 @@ class Tools:
             raise ValueError("unknown order_id")
         out = {"state": str(row["state"]), "stage": str(row["stage"] or ""),
                "note": str(row["note"] or "")}
+        # The guide: release is the released version as a string ("1.0.0"), omitted
+        # until there is one. The full release record stays in the store.
         release = json.loads(row["release"]) if row["release"] else None
-        if isinstance(release, dict):  # omitted until there is one; never null
-            out["release"] = {k: str(release.get(k) or "") for k in RELEASE_FIELDS}
+        version = release.get("version") if isinstance(release, dict) else release
+        if version:
+            out["release"] = str(version)
         return out
 
     async def deliver(self, args: dict) -> dict:
@@ -153,17 +156,21 @@ def _obj(props: dict, required: list[str] | None = None) -> dict:
 
 _STR = {"type": "string"}
 OUTPUT_SCHEMAS = {
+    # Required / optional exactly as docs/simhours-factory-guide.md's table.
     "describe": _obj({"contract_version": {"type": "string", "enum": ["1"]}, "name": _STR,
                       "version": _STR, "repo_url": _STR,
                       "harnesses": {"type": "array", "items": _STR},
-                      "models": {"type": "array", "items": _STR}}),
-    "submit_order": _obj({"accepted": {"type": "boolean"}, "product_id": _STR, "message": _STR}),
+                      "models": {"type": "array", "items": _STR}},
+                     required=["contract_version", "name", "version"]),
+    "submit_order": _obj({"accepted": {"type": "boolean"}, "product_id": _STR, "message": _STR},
+                         required=["accepted"]),
     "order_status": _obj({"state": {"type": "string", "enum": sorted(ORDER_STATES)},
-                          "stage": _STR, "note": _STR,
-                          "release": _obj({k: _STR for k in RELEASE_FIELDS})},
-                         required=["state", "stage", "note"]),
+                          "stage": _STR, "note": _STR, "release": _STR},
+                         required=["state"]),
     "deliver": _obj({"request_id": _STR, "status": {"type": "string", "enum": list(DELIVER_STATUSES)},
-                     "served_by_version": _STR, "summary": _STR}),
+                     "served_by_version": _STR,
+                     "summary": {"type": "string", "maxLength": SUMMARY_MAX}},
+                    required=["request_id", "status"]),
 }
 
 TOOL_SPECS = [

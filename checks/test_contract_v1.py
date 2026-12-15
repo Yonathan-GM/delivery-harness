@@ -1,4 +1,5 @@
-"""Factory contract v1 (docs/brief.md, "Factory contract v1" table): every tool's output,
+"""Factory contract v1 (docs/simhours-factory-guide.md, "Tools your harness exposes";
+it overrides docs/brief.md where they differ): every tool's output,
 on normal and error paths, over HTTP and over the relay, against a strict schema.
 
 Strict means: the right JSON types, enums where the brief lists values, no null
@@ -32,18 +33,23 @@ def obj(props, required=None):
             "required": list(props) if required is None else required}
 
 
-RELEASE = obj({"product_id": S, "version": S, "repo_url": S, "commit_sha": S, "notes": S})
+# Required fields first in each row of the guide's table; the ones in brackets are optional.
 CONTRACT = {
     "describe": obj({"contract_version": {"type": "string", "enum": ["1"]}, "name": S,
                      "version": S, "repo_url": S, "harnesses": {"type": "array", "items": S},
-                     "models": {"type": "array", "items": S}}),
-    "submit_order": obj({"accepted": {"type": "boolean"}, "product_id": S, "message": S}),
+                     "models": {"type": "array", "items": S}},
+                    required=["contract_version", "name", "version"]),
+    "submit_order": obj({"accepted": {"type": "boolean"}, "product_id": S, "message": S},
+                        required=["accepted"]),
     "order_status": obj({"state": {"type": "string", "enum": [
         "queued", "discovering", "building", "testing", "deploying", "live", "failed"]},
-        "stage": S, "note": S, "release": RELEASE}, required=["state", "stage", "note"]),
+        "stage": S, "note": S,
+        "release": {"type": "string", "pattern": r"^\d+\.\d+\.\d+"}},  # a version, not an object
+        required=["state"]),
     "deliver": obj({"request_id": S, "status": {"type": "string",
                                                 "enum": ["handled", "deferred", "rejected"]},
-                    "served_by_version": S, "summary": S}),
+                    "served_by_version": S, "summary": {"type": "string", "maxLength": 2000}},
+                   required=["request_id", "status"]),
 }
 HTTP_TOOL_ERROR = obj({"error": S})  # isError: true results over HTTP
 RELAY_ERROR = obj({"code": {"type": "string", "pattern": r"^[a-z][a-z0-9_.]{0,63}$"},
@@ -77,6 +83,8 @@ def violations(value, schema, path="$") -> list[str]:
         return [f"{path}: {value!r} not in {schema['enum']}"]
     if "pattern" in schema and not re.match(schema["pattern"], value):
         return [f"{path}: {value!r} does not match {schema['pattern']}"]
+    if "maxLength" in schema and len(value) > schema["maxLength"]:
+        return [f"{path}: {len(value)} chars, more than {schema['maxLength']}"]
     return []
 
 
@@ -86,7 +94,10 @@ def weird_app():
     from starlette.responses import JSONResponse
     from starlette.routing import Route
 
-    async def deliver(_request):
+    async def deliver(request):
+        body = await request.json()
+        if body["request_id"].startswith("long"):  # a summary over the 2,000-char limit
+            return JSONResponse({"status": "handled", "summary": "x" * 3000})
         return JSONResponse({"status": "ok", "summary": None, "extra": 1})
 
     return Starlette(routes=[Route("/deliver", deliver, methods=["POST"])])
@@ -255,7 +266,7 @@ def test_order_status_without_release_omits_it(world, via):
 
 
 @pytest.mark.parametrize("via", TRANSPORTS)
-def test_order_status_with_release_is_a_full_object_of_strings(world, via):
+def test_order_status_release_is_the_version_string(world, via):
     t, store = transport(world, via), world["store"]
     oid = f"contract-live-{via}"
     t.call("submit_order", {"order_id": oid, "kind": "new_product"})
@@ -264,7 +275,7 @@ def test_order_status_with_release_is_a_full_object_of_strings(world, via):
                                 "commit_sha": None, "notes": "gate passed"})
     data, err = t.call("order_status", {"order_id": oid})
     assert_ok("order_status", data, err)
-    assert data["release"]["version"] == "1.0.0" and data["release"]["commit_sha"] == ""
+    assert data["release"] == "1.0.0"
 
 
 @pytest.mark.parametrize("via", TRANSPORTS)
@@ -321,3 +332,11 @@ def test_arguments_that_are_not_an_object_over_http(world):
     data, err = t.call("deliver", ["not", "an", "object"])
     assert_tool_error(t, data, err)
     assert data["error"] == "arguments must be an object"
+
+
+@pytest.mark.parametrize("via", TRANSPORTS)
+def test_deliver_summary_is_cut_to_2000_chars(world, via):
+    data, err = transport(world, via).call("deliver", {"product_id": "weird",
+                                                       "request_id": f"long-{via}"})
+    assert_ok("deliver", data, err)
+    assert data["status"] == "handled" and len(data["summary"]) == 2000
