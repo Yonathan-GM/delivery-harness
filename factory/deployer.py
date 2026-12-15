@@ -27,7 +27,9 @@ from . import REPO
 log = logging.getLogger("factory.deployer")
 
 PASS_THROUGH = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SYSTEMROOT", "VIRTUAL_ENV",
-                "PYTHONPATH", "READER", "READER_BASE_URL", "READER_API_KEY", "READER_MODEL")
+                "PYTHONPATH", "READER", "READER_BASE_URL", "READER_API_KEY", "READER_MODEL",
+                "READER_FALLBACK_BASE_URL", "READER_FALLBACK_API_KEY", "READER_FALLBACK_MODEL",
+                "READER_BUDGET_S", "SIMHOURS_MODEL_OPENAI_BASE_URL", "SIMHOURS_MODEL_API_KEY")
 
 
 def free_port() -> int:
@@ -70,9 +72,10 @@ class Deployer:
         return str(path)
 
     def start(self, product_id: str, version: str, policy_version: str,
-              mcp_url: str, app_token: str) -> Running:
+              mcp_url: str, app_token: str, extra_env: dict | None = None) -> Running:
         port = free_port()
         env = {k: os.environ[k] for k in PASS_THROUGH if k in os.environ}
+        env.update(extra_env or {})
         env.update({"PORT": str(port), "HALDEN_VERSION": version,
                     "HALDEN_POLICY_VERSION": policy_version,
                     "HALDEN_STATE_DB": self.state_db(product_id),

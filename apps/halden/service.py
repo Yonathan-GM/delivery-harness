@@ -343,7 +343,7 @@ def create_app(world=None, state: State | None = None, policy_version: str | Non
     if world is None:
         world = RetryingWorld(HttpWorld(os.environ.get("HALDEN_WORLD_MCP_URL", ""),
                                         os.environ.get("HALDEN_WORLD_TOKEN", "")))
-    desk = Desk(world, state, policy, reader or get_reader(), version)
+    desk = Desk(world, state, policy, reader or get_reader(state=state), version)
 
     async def deliver(request: Request):
         try:

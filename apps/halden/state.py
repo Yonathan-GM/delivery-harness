@@ -12,6 +12,10 @@ pending approvals, half-run decisions and the world calls already made.
   factory when a change order arrives; every version picks a ticket's policy
   from the row in force when the ticket was opened.
 - ticket_opened: first virtual time each ticket was seen (its "opened" time).
+- reader_cache: hash(model, ticket text) -> Facts, so the same text gives the
+  same facts on any version and on a re-sent request.
+- model_calls: every model call (provider, model, tokens, latency, outcome).
+  Never ticket text or keys.
 """
 from __future__ import annotations
 
@@ -54,6 +58,23 @@ CREATE TABLE IF NOT EXISTS policy_changes (
 CREATE TABLE IF NOT EXISTS ticket_opened (
   ticket_id TEXT PRIMARY KEY,
   opened_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reader_cache (
+  cache_key  TEXT PRIMARY KEY,
+  model      TEXT NOT NULL,
+  facts      TEXT NOT NULL,
+  created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS model_calls (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  at                REAL NOT NULL,
+  ticket_id         TEXT,
+  provider          TEXT NOT NULL,
+  model             TEXT NOT NULL,
+  prompt_tokens     INTEGER,
+  completion_tokens INTEGER,
+  latency_ms        INTEGER NOT NULL,
+  outcome           TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS done_actions (
   idempotency_key TEXT PRIMARY KEY,
@@ -193,6 +214,27 @@ class State:
                    (ticket_id, to_utc_iso(virtual_now)))
         return self._one("SELECT opened_at FROM ticket_opened WHERE ticket_id=?",
                          (ticket_id,))["opened_at"]
+
+    # ---- reader cache and model calls
+    def reader_cache_get(self, key: str) -> dict | None:
+        row = self._one("SELECT facts FROM reader_cache WHERE cache_key=?", (key,))
+        return json.loads(row["facts"]) if row else None
+
+    def reader_cache_put(self, key: str, model: str, facts: dict) -> None:
+        self._exec("INSERT OR IGNORE INTO reader_cache VALUES (?,?,?,?)",
+                   (key, model, json.dumps(facts), time.time()))
+
+    def record_model_call(self, *, ticket_id, provider, model, prompt_tokens,
+                          completion_tokens, latency_ms, outcome) -> None:
+        self._exec("INSERT INTO model_calls (at, ticket_id, provider, model, prompt_tokens, "
+                   "completion_tokens, latency_ms, outcome) VALUES (?,?,?,?,?,?,?,?)",
+                   (time.time(), ticket_id, provider, model, prompt_tokens, completion_tokens,
+                    latency_ms, outcome[:200]))
+
+    def model_calls(self) -> list[dict]:
+        with self._lock:
+            return [dict(r) for r in self._db.execute(
+                "SELECT * FROM model_calls ORDER BY id").fetchall()]
 
     # ---- done actions
     def done_result(self, key: str) -> dict | None:

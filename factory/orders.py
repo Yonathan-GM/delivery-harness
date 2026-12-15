@@ -53,6 +53,23 @@ def map_change(text: str) -> str | None:
     return None
 
 
+def gateway_env(gateway) -> dict:
+    """The order's optional model_gateway as env for the app's LLM reader. The
+    exact shape is unknown until a scenario sends one; read it tolerantly."""
+    if not isinstance(gateway, dict):
+        return {}
+    openai = gateway.get("openai") if isinstance(gateway.get("openai"), dict) else {}
+    base = (gateway.get("openai_base_url") or openai.get("base_url")
+            or gateway.get("base_url") or gateway.get("url"))
+    key = gateway.get("api_key") or gateway.get("key") or openai.get("api_key")
+    if not (base and key):
+        return {}
+    env = {"READER_GATEWAY_BASE_URL": str(base), "READER_GATEWAY_API_KEY": str(key)}
+    if gateway.get("model"):
+        env["READER_GATEWAY_MODEL"] = str(gateway["model"])
+    return env
+
+
 def next_version(versions: list[str]) -> str:
     minors = [int(v.split(".")[1]) for v in versions if re.fullmatch(r"1\.\d+\.0", v)]
     return f"1.{max(minors) + 1 if minors else 0}.0"
@@ -151,12 +168,14 @@ class Factory:
         t0 = time.monotonic()
         version, policy = "1.0.0", "v1"
         State(self.deployer.state_db(product_id)).set_policy_change(BEGINNING, policy, oid)
+        gateway = order.get("model_gateway")
         run = await asyncio.to_thread(self.deployer.start, product_id, version, policy,
-                                      world["mcp_url"], world.get("app_token", ""))
+                                      world["mcp_url"], world.get("app_token", ""),
+                                      gateway_env(gateway))
         self.store.save_deployment(product_id, version, policy_version=policy,
                                    mcp_url=world["mcp_url"], app_token=world.get("app_token"),
                                    factory_token=world.get("factory_token"), order_id=oid,
-                                   base_url=run.url)
+                                   base_url=run.url, model_gateway=gateway)
         self.router.switch(product_id, version)
         self.store.set_live(product_id, version)
         self._stage(order, product_id, "deploy", t0, "live", commit,
@@ -213,12 +232,14 @@ class Factory:
         self._set(oid, "deploying", "deploy")
         t0 = time.monotonic()
         version = next_version([d["version"] for d in deployments])
+        gateway = order.get("model_gateway") or live.get("model_gateway")
         run = await asyncio.to_thread(self.deployer.start, product_id, version, policy,
-                                      world["mcp_url"], world.get("app_token", ""))
+                                      world["mcp_url"], world.get("app_token", ""),
+                                      gateway_env(gateway))
         self.store.save_deployment(product_id, version, policy_version=policy,
                                    mcp_url=world["mcp_url"], app_token=world.get("app_token"),
                                    factory_token=world.get("factory_token"), order_id=oid,
-                                   base_url=run.url)
+                                   base_url=run.url, model_gateway=gateway)
         old = self.router.switch(product_id, version)
         self.store.set_live(product_id, version)
         self._stage(order, product_id, "switch", t0, "live", commit,
@@ -255,12 +276,14 @@ class Factory:
                 continue
             t0 = time.monotonic()
             run = await asyncio.to_thread(self.deployer.start, d["product_id"], d["version"],
-                                          d["policy_version"], d["mcp_url"], d["app_token"])
+                                          d["policy_version"], d["mcp_url"], d["app_token"],
+                                          gateway_env(d["model_gateway"]))
             self.store.save_deployment(d["product_id"], d["version"],
                                        policy_version=d["policy_version"], mcp_url=d["mcp_url"],
                                        app_token=d["app_token"],
                                        factory_token=d["factory_token"],
-                                       order_id=d["order_id"], base_url=run.url)
+                                       order_id=d["order_id"], base_url=run.url,
+                                       model_gateway=d["model_gateway"])
             self.router.switch(d["product_id"], d["version"])
             self.store.set_live(d["product_id"], d["version"])
             self.records.stage(product=d["product_id"], stage="recover", outcome="live",

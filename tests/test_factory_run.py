@@ -198,6 +198,8 @@ def allow_dirty(monkeypatch):
     # The working tree is usually dirty while developing; the clean-tree rule
     # has its own test below (test_gate_ignores_records_but_not_code).
     monkeypatch.setenv("HARNESS_ALLOW_DIRTY", "1")
+    # No network: deployed versions use the keyword reader even if a model key is set.
+    monkeypatch.setenv("READER", "keyword")
 
 
 # ---------------------------------------------------------------- the full run

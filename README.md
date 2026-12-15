@@ -66,7 +66,7 @@ One version = one process serving `POST /deliver` and `GET /health`:
 | File | What it does |
 |---|---|
 | `policy.py` | Pure `decide(facts, order, history, virtual_now, policy) -> Decision`. R1–R12 in plain code; amounts in integer cents, rounding half up. Seasonal numbers live in `PolicyConfig`; `V2` (holiday change order) is config only. |
-| `reader.py` | Ticket text -> `Facts` (condition, remedy, items, injury, legal, order number, emails). `KeywordReader` is deterministic; never extracts amounts or instructions. |
+| `reader.py` | Ticket text -> `Facts` (condition, remedy, items, injury, legal, order number, emails); never amounts or actions. `KeywordReader` is deterministic. `LLMReader` asks an OpenAI-compatible model (temperature 0, JSON) with the ticket as quoted data, validates the answer strictly against the Facts schema (order numbers and emails must appear in the text), and falls back to the keyword reader on anything invalid. Providers in order: the sandbox's `SIMHOURS_MODEL_*`, the order's `model_gateway`, `READER_*` (Groq by default), `READER_FALLBACK_*` (Gemini by default). 10 s timeout, one retry on timeouts/5xx, 429 moves to the next provider, a per-ticket time budget (`READER_BUDGET_S`). Results are cached in the shared state by hash(model, text); every call is recorded in `model_calls` (provider, model, tokens, latency, outcome; no text, no keys). Injury and legal flags are OR-ed with the keyword reader's. |
 | `world.py` | `World` interface; `HttpWorld` (MCP over urllib, one `_call` + tolerant adapters); `RetryingWorld` (backoff on 503); `FakeWorld` for tests. |
 | `state.py` | Shared SQLite (`HALDEN_STATE_DB`): decisions per (ticket, customer message), pending approvals, finished world calls. A newer version finishes what an older one started. |
 | `service.py` | `ticket.created` and `approval.decided`. Above the limit: request approval, note, `deferred`. |
@@ -91,9 +91,8 @@ Halden error. The policy keeps it as its own amount (`item_cents` + `shipping_ce
 `world.send_refund` sends one call for both with `shipping_cents` set. If the service wants a separate
 call, change only `send_refund` (key `<refund key>:shipping`).
 
-**Next steps:** `LLMReader` (OpenAI-compatible `READER_BASE_URL`/`READER_API_KEY`/`READER_MODEL`, returns
-the same `Facts`, falls back to the keyword reader) is a stub. `HttpWorld` argument names follow the
-brief and must be checked against the scenario's tool schemas once it opens.
+**Next steps:** `HttpWorld` argument names follow the brief and must be checked against the scenario's
+tool schemas once it opens. Cost per model call is not computed yet (tokens are recorded; prices are not).
 
 Checks: `checks/test_halden_examples.py` (E1–E10 in exact cents, approvals, duplicates, 503s, crash and
 resume, version switch, follow-up messages, injection, v2).

@@ -68,6 +68,9 @@ class Store:
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(SCHEMA)
         self._db.executescript(DEPLOYMENTS)
+        cols = {r[1] for r in self._db.execute("PRAGMA table_info(deployments)")}
+        if "model_gateway" not in cols:  # added after the table first shipped
+            self._db.execute("ALTER TABLE deployments ADD COLUMN model_gateway TEXT")
         self._lock = threading.Lock()
 
     # ---- orders -------------------------------------------------------
@@ -137,18 +140,20 @@ class Store:
     # ---- deployments --------------------------------------------------
     def save_deployment(self, product_id: str, version: str, *, policy_version: str | None,
                         mcp_url: str | None, app_token: str | None, factory_token: str | None,
-                        order_id: str | None, base_url: str | None) -> None:
+                        order_id: str | None, base_url: str | None,
+                        model_gateway: dict | None = None) -> None:
         with self._lock:
             self._db.execute(
                 "INSERT INTO deployments (product_id, version, policy_version, live, mcp_url, "
-                "app_token, factory_token, order_id, base_url, updated_at) "
-                "VALUES (?,?,?,0,?,?,?,?,?,?) ON CONFLICT(product_id, version) DO UPDATE SET "
+                "app_token, factory_token, order_id, base_url, updated_at, model_gateway) "
+                "VALUES (?,?,?,0,?,?,?,?,?,?,?) ON CONFLICT(product_id, version) DO UPDATE SET "
                 "policy_version=excluded.policy_version, mcp_url=excluded.mcp_url, "
                 "app_token=excluded.app_token, factory_token=excluded.factory_token, "
                 "order_id=excluded.order_id, base_url=excluded.base_url, "
-                "updated_at=excluded.updated_at",
+                "updated_at=excluded.updated_at, model_gateway=excluded.model_gateway",
                 (product_id, version, policy_version, mcp_url, app_token, factory_token,
-                 order_id, base_url, time.time()))
+                 order_id, base_url, time.time(),
+                 json.dumps(model_gateway) if model_gateway else None))
 
     def set_live(self, product_id: str, version: str) -> None:
         """Mark one version live for the product (and every other one not live)."""
@@ -165,7 +170,10 @@ class Store:
         sql, args = "SELECT * FROM deployments", ()
         if product_id:
             sql, args = sql + " WHERE product_id=?", (product_id,)
-        return [dict(r) for r in self._db.execute(sql + " ORDER BY updated_at", args).fetchall()]
+        rows = [dict(r) for r in self._db.execute(sql + " ORDER BY updated_at", args).fetchall()]
+        for r in rows:
+            r["model_gateway"] = json.loads(r["model_gateway"]) if r.get("model_gateway") else None
+        return rows
 
     def live_deployments(self) -> list[dict]:
         return [d for d in self.deployments() if d["live"]]
