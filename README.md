@@ -98,6 +98,9 @@ complete only after all of its actions succeeded (a crash part-way is resumed by
   sku when they ask for the same item; otherwise the exchange is offered, the customer is asked which
   item, and the ticket waits (`waiting_on_customer`; a default in the mold).
 - Approvals: subject = ticket id, channel `refund-approvals`, reason = the summary naming the rules.
+- An order with a shipping fee but no shipping line we can identify, or with no customer id (order or
+  ticket), is never skipped silently: `WORLD SHAPE MISMATCH` is logged with the order's field names (no
+  values) and an internal note is added to the ticket (once, its own idempotency key).
 
 **Next steps:** check `work/<run_id>/world-tools.json` (`mismatches`) on the first real run. Cost per model call is not computed yet (tokens are recorded; prices are not).
 

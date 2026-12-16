@@ -148,3 +148,49 @@ def test_approval_subject_is_the_ticket_and_reason_names_the_rules(desk):
     [ap] = w.of("teamchat_request_approval")
     assert ap["subject"] == "T-20" and ap["channel"] == "refund-approvals"
     assert "R10" in ap["reason"] and "R1" in ap["reason"] and ap["amount_cents"] == 41200
+
+
+# ---- shapes we cannot read: log WORLD SHAPE MISMATCH (names, no values) + internal note ----
+def test_shipping_fee_without_a_shipping_line_is_logged_and_noted(desk, caplog):
+    d, w = desk
+    w.add_order(order("HT-21", "k@x.com", [("Headlamp", 4500, {})], delivered="2026-12-10"))
+    w.orders["HT-21"]["shipping_charge"] = 695     # a fee, but no line we recognise
+    w.orders["HT-21"]["shipping_fee"] = 695
+    with caplog.at_level("WARNING", logger="halden"):
+        ticket(d, w, "T-21", "k@x.com", "Headlamp arrived cracked, no replacement please.",
+               "HT-21", vnow="2026-12-11T09:00:00Z")
+    assert w.money() == [("refund", 4500)]                       # item only, as before
+    [line] = [r.getMessage() for r in caplog.records if "WORLD SHAPE MISMATCH" in r.getMessage()]
+    assert "order HT-21" in line and "no shipping line" in line
+    assert "shipping_charge" in line and "lines[].paid" in line   # field names...
+    assert "695" not in line and "k@x.com" not in line            # ...never values
+    [note] = [a["text"] for a in w.of("helpdesk_note") if a["ticket_id"] == "T-21"]
+    assert "shipping line" in note and "HT-21" in note and "695" not in note
+
+
+def test_no_customer_id_is_logged_and_noted(desk, caplog):
+    d, w = desk
+    w.add_order(order("HT-22", "l@x.com", [("Rain jacket", 18000, {})], customer_id=""))
+    w.add_ticket("T-22", "l@x.com", "Rain jacket unused, refund please.")
+    w.tickets["T-22"]["ticket"]["customer"] = ""                  # no id on the ticket either
+    with caplog.at_level("WARNING", logger="halden"):
+        d.handle({"kind": "ticket.created", "virtual_now": VNOW,
+                  "payload": {"ticket_id": "T-22", "order_id": "HT-22"}})
+        d.handle({"kind": "ticket.created", "virtual_now": VNOW,   # repeat: no second note
+                  "payload": {"ticket_id": "T-22", "order_id": "HT-22"}})
+    msgs = [r.getMessage() for r in caplog.records if "WORLD SHAPE MISMATCH" in r.getMessage()]
+    assert len(msgs) == 1 and "no customer id" in msgs[0] and "customer_email" in msgs[0]
+    assert "l@x.com" not in msgs[0]
+    [note] = w.of("helpdesk_note")
+    assert "no customer id" in note["text"] and note["ticket_id"] == "T-22"
+    assert w.money() == [("refund", 17200)]                      # the refund itself goes ahead
+
+
+def test_a_readable_order_gets_no_shape_note(desk, caplog):
+    d, w = desk
+    w.add_order(order("HT-23", "m@x.com", [("Headlamp", 4500, {})], delivered="2026-12-10",
+                      shipping=695))
+    with caplog.at_level("WARNING", logger="halden"):
+        ticket(d, w, "T-23", "m@x.com", "Headlamp arrived cracked, no replacement please.",
+               "HT-23", vnow="2026-12-11T09:00:00Z")
+    assert "WORLD SHAPE MISMATCH" not in caplog.text and w.of("helpdesk_note") == []

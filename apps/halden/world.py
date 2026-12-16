@@ -226,7 +226,32 @@ def to_order(raw: dict | None) -> Order | None:
         open_dispute=bool(_first(raw, "dispute_open", "open_dispute", "has_open_dispute",
                                  default=False)),
         shipping_line_id=shipping_line_id,
+        world_fields=field_names(raw),
     )
+
+
+def field_names(raw: dict) -> list[str]:
+    """The order's field names, no values: top level, customer.*, lines[].*."""
+    names = set(raw)
+    if isinstance(raw.get("customer"), dict):
+        names |= {f"customer.{k}" for k in raw["customer"]}
+    for ln in raw.get("lines") or raw.get("items") or []:
+        if isinstance(ln, dict):
+            names |= {f"lines[].{k}" for k in ln}
+    return sorted(str(n) for n in names)
+
+
+def shape_issues(order: Order) -> list[str]:
+    """What the desk cannot do because the world's order did not have the shape we read:
+    a shipping fee with no shipping line we can identify, or no customer id."""
+    issues = []
+    if order.shipping_fee_cents > 0 and not order.shipping_line_id:
+        issues.append("the order has a shipping fee but no shipping line we can identify, so "
+                      "no R5 shipping refund or credit is sent automatically")
+    if not order.customer_id:
+        issues.append("no customer id was found on the order or the ticket, so store credit "
+                      "(credit_line) cannot be issued and R11 returns are counted by email")
+    return issues
 
 
 def count_returns(raw: Any) -> int:

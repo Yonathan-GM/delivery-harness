@@ -99,3 +99,13 @@ Run with `uv run pytest -q tests/test_halden_world_ops.py checks/test_halden_exa
 | 6 | R11 counts returns over 30 days | apps/halden/service.py:154 | `customer, policy.recent_days` -> `customer, 30` | CAUGHT: `test_r11_counts_returns_by_customer_id_over_90_days` |
 | 7 | R10 judges each refund_line call alone (item and shipping split under the limit) | apps/halden/policy.py:440 | `a.params.get("for_line") or a.line_id` -> `a.line_id` | CAUGHT: `test_r10_counts_an_items_shipping_with_it` |
 | 8 | Approval subject is not the ticket id | apps/halden/service.py:392 | `p["channel"], ticket_id, ...` -> `p["channel"], p["summary"][:40], ...` | CAUGHT: `test_approval_subject_is_the_ticket_and_reason_names_the_rules` |
+
+## 2026-12-16 - World shape mismatches (shipping line, customer id)
+
+Run with `uv run pytest -q tests/test_halden_world_ops.py`, one bug at a time.
+
+| # | Bug planted | Where | Change | Caught by |
+|---|---|---|---|---|
+| 1 | A shipping fee with no shipping line is not detected (shipping refund silently skipped) | apps/halden/world.py:248 | `not order.shipping_line_id` -> `order.shipping_line_id is False` | CAUGHT: `test_shipping_fee_without_a_shipping_line_is_logged_and_noted` |
+| 2 | Mismatch logged but no internal note on the ticket | apps/halden/service.py:218 | note action list -> `[]` | CAUGHT: `test_shipping_fee_without_a_shipping_line_is_logged_and_noted`, `test_no_customer_id_is_logged_and_noted` |
+| 3 | The log line carries the order's values, not only field names | apps/halden/service.py:209 | fields + `repr(order.to_dict())` | CAUGHT: `test_shipping_fee_without_a_shipping_line_is_logged_and_noted`, `test_no_customer_id_is_logged_and_noted` |

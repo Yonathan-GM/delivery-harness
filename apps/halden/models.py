@@ -74,6 +74,8 @@ class Order:
     shipping_refunded_cents: int = 0
     open_dispute: bool = False
     shipping_line_id: str | None = None   # world 2.0.0: shipping is its own order line
+    # The field names (never values) the world's order had, for WORLD SHAPE MISMATCH logs.
+    world_fields: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         d = asdict(self)

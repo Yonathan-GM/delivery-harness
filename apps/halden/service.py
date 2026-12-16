@@ -40,8 +40,8 @@ from .models import (LINE_KEYED_KINDS, MONEY_KINDS, Action, CustomerHistory, Dec
 from .policy import POLICIES, PolicyConfig, decide, matches_order
 from .reader import Reader, get_reader, reading_window
 from .state import State
-from .world import (HttpWorld, RetryingWorld, WorldNotAllowed, WorldRefused, count_returns,
-                    to_order, to_ticket)
+from .world import (HttpWorld, RetryingWorld, ServiceUnavailable, WorldNotAllowed,
+                    WorldRefused, count_returns, shape_issues, to_order, to_ticket)
 
 log = logging.getLogger("halden")
 
@@ -144,11 +144,8 @@ class Desk:
             if order:
                 # credit_line and customer_returns take the customer id.
                 order.customer_id = order.customer_id or ticket.customer_id
-                customer = order.customer_id
-                if not customer:
-                    log.warning("no customer id for ticket %s; counting returns by email",
-                                ticket_id)
-                    customer = order.customer_email
+                self._report_shape(ticket_id, msg_key, order)
+                customer = order.customer_id or order.customer_email
                 # R11: returns over the last 90 days (counted by warehouse arrival).
                 history = CustomerHistory(count_returns(self.world.helpdesk_customer_returns(
                     customer, policy.recent_days)))
@@ -202,6 +199,25 @@ class Desk:
             return next(iter(found.values()))
         named = [o for o in found.values() if matches_order(facts, o)]
         return named[0] if len(named) == 1 else None  # several or none: ask (R9)
+
+    def _report_shape(self, ticket_id: str, msg_key: str, order: Order) -> None:
+        """Never skip silently: log WORLD SHAPE MISMATCH (field names only, no values)
+        and leave an internal note on the ticket for a person (own idempotency key)."""
+        issues = shape_issues(order)
+        if not issues:
+            return
+        fields = ", ".join(order.world_fields) or "none"
+        for issue in issues:
+            log.warning("WORLD SHAPE MISMATCH ticket %s order %s: %s; order fields: %s",
+                        ticket_id, order.order_id, issue, fields)
+        text = (f"Automatic check on order {order.order_id}: "
+                + "; ".join(issues) + ". Please check before relying on the automatic outcome. "
+                f"Order fields the world sent: {fields}.")
+        try:
+            self._execute(ticket_id, msg_key, order.order_id,
+                          [Action("note", params={"text": text})], "shape")
+        except (ServiceUnavailable, WorldNotAllowed) as e:   # a note never blocks the ticket
+            log.warning("shape note for ticket %s not added: %s", ticket_id, type(e).__name__)
 
     def _redecide(self, inputs: dict) -> Decision:
         return decide(Facts.from_dict(inputs["facts"]),
