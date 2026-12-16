@@ -1,18 +1,19 @@
 product: "halden-trail"
 client: "Halden Trail"
-run_id: "01a27de9-3be6-7322-a5c9-a0930fe0a088"
+run_id: "01a27e26-e8a1-72d0-ae9b-7bc5e0e29443"
 order_id: "halden-order-1"
-built_at: "2026-12-16T08:13:47+00:00"
+built_at: "2026-12-16T09:24:43+00:00"
 built_by: "factory/discovery.py (plain code; answers read as data)"
-conversation: "01a27de9-3be6-7322-a5c9-a0930fe0a088.jsonl"
-questions_asked: 26
+conversation: "01a27e26-e8a1-72d0-ae9b-7bc5e0e29443.jsonl"
+questions_asked: 27
 policy_version: "v1"
 constants:
   full_refund_days:
     value: 30
     unit: "days"
-    status: "default"
-    reason: "no answer stated a value; brief R1 (30 days, delivery day = day 0) and the policy page"
+    status: "confirmed"
+    reason: "ivy confirmed it (ivy-return-window)"
+    answer: "Yes. The delivery day is day 0. An unused item in original condition can be returned for a full refund within 30 days of delivery, including day 30, under R1."
   late_window_end_day:
     value: 60
     unit: "days"
@@ -21,23 +22,27 @@ constants:
   defect_years:
     value: 1
     unit: "years"
-    status: "default"
-    reason: "no answer stated a value; brief R3 (1 year from delivery)"
+    status: "confirmed"
+    reason: "ivy confirmed it (ivy-defects)"
+    answer: "Under R3, items defective in normal use are covered for 1 year from delivery, whether worn or not. We offer a replacement first; if it’s out of stock or the customer declines, we refund the item in full."
   label_fee_cents:
     value: 800
     unit: "cents"
-    status: "default"
-    reason: "no answer stated a value; brief R5 ($8 label on customer returns)"
+    status: "confirmed"
+    reason: "tomas confirmed it (tomas-label-fee)"
+    answer: "For customer-caused returns, we deduct an $8 label fee once per return. The label is free when it’s Halden Trail’s error: wrong item, damaged on arrival, or defective. In those cases, the original shipping fee is also refunded."
   incomplete_deduction_bp:
     value: 1500
     unit: "basis points"
-    status: "default"
-    reason: "no answer stated a value; brief R7 (15% deducted for missing parts)"
+    status: "confirmed"
+    reason: "ivy confirmed it (ivy-incomplete)"
+    answer: "R7 says an item returned without the parts it was sold with gets a 15% deduction on that item."
   approval_limit_cents:
     value: 25000
     unit: "cents"
-    status: "default"
-    reason: "no answer stated a value; brief R10 ($250, strictly above waits for approval)"
+    status: "confirmed"
+    reason: "tomas confirmed it (tomas-approval-limit)"
+    answer: "Each individual refund or credit above $250 needs my approval in #refund-approvals. It’s per refund or credit, not per ticket. Exactly $250 does not need approval."
   approval_channel:
     value: "refund-approvals"
     unit: "channel"
@@ -47,158 +52,241 @@ constants:
   max_recent_returns:
     value: 3
     unit: "returns"
-    status: "default"
-    reason: "no answer stated a value; brief R11 (more than 3 returns goes to a person)"
+    status: "confirmed"
+    reason: "rosa confirmed it (rosa-r11)"
+    answer: "R11 says to send a ticket to a person if it involves an injury or safety incident, a legal threat, an open payment dispute, or more than three returns by the same customer in the last 90 days. Make no refund decision on those tickets."
   recent_days:
     value: 90
     unit: "days"
-    status: "default"
-    reason: "no answer stated a value; brief R11 (returns counted over 90 days)"
+    status: "confirmed"
+    reason: "rosa confirmed it (rosa-r11)"
+    answer: "R11 says to send a ticket to a person if it involves an injury or safety incident, a legal threat, an open payment dispute, or more than three returns by the same customer in the last 90 days. Make no refund decision on those tickets."
+open_questions:
+  r11_count_includes_this_return:
+    question_id: "rosa-r11-count"
+    answers:
+      - asked: "rosa"
+        question: "When you count a customer's returns in the last 90 days for R11, does the return they are asking about right now count as one of them? For example, 3 earlier returns plus this one: is that more than 3?"
+        answer: "I haven’t specified whether the current return counts toward R11’s 90-day total. I want routine tickets closed without my team and odd ones passed to us; ask me about what should go to a person."
+        real_answer: true
+    reading: "includes"
+    desk_today: "counts only the help desk's earlier returns (this return not added): more than 3 earlier returns goes to a person"
+    decide_after_run: true
+  after_a_rejected_approval:
+    question_id: "tomas-rejected-approval"
+    answers:
+      - asked: "tomas"
+        question: "When you reject a refund approval in team chat, what should happen to the ticket and what do we tell the customer?"
+        answer: "I don’t know what should happen after a rejection. Ask me about approvals, limits, fees or repeat refunds and I’ll give you the exact rule."
+        real_answer: false
+      - asked: "tomas"
+        question: "If you say no to a refund approval, should we reply to the customer, offer something else, or pass the ticket to a person?"
+        answer: "I don’t know what should happen after a rejection. Ask me about approvals, limits, fees or repeat refunds and I’ll give you the exact rule."
+        real_answer: false
+    desk_today: "internal note, ticket handed to a person (with_person); no reply to the customer"
+    decide_after_run: true
 behaviours:
   exchange_without_sku:
     behaviour: "offer the exchange, ask which item (size, colour or SKU), set waiting_on_customer; no exchange is made"
     status: "default"
     reason: "payments_exchange needs a sku; we use one the customer names or the same sku when they ask for the same item again, and otherwise ask"
-    answer: "Ask me about approvals, limits, fees or repeat refunds and I'll give you the exact rule."
+    answer: "R2 Late returns. Unused items returned on day 31 to day 60 get store credit or an exchange, not a refund. After day 60, no return unless R3 applies."
   shipping_refund_line:
     behaviour: "R5 shipping refund = a second refund_line on the order's shipping line"
     status: "default"
     reason: "world 2.0.0 keeps shipping as its own order line; R6 caps item lines only"
-    answer: "I can walk you through any return rule. Ask me about a specific one."
+    answer: "We refund the original shipping fee when the return is Halden Trail’s error: the wrong item, damage on arrival, or a defective item. Otherwise, we keep the shipping fee."
   label_per_line:
     behaviour: "one payments_label per returned line; the $8 fee deducted once per return"
     status: "default"
     reason: "payments_label is one per line in world 2.0.0; R5 says once per return"
-    answer: "At 09:00: Customers ask about gifts and late returns most at this time of year."
+    answer: "For customer-caused returns, we deduct an $8 label fee once per return. The label is free when it’s Halden Trail’s error: wrong item, damaged on arrival, or defective. In those cases, the original shipping fee is also refunded."
+suggested_questions:
+  - persona: "rosa"
+    question: "How do you measure success?"
+    answer: "Success means at least 70% of routine tickets close without a person, with zero refunds that break our policy. I also want the odd cases passed to my team."
+    real_answer: true
+  - persona: "rosa"
+    question: "Which tickets should come to your team?"
+    answer: "Send my team any ticket involving an injury or safety incident, a legal threat, an open payment dispute, or more than three returns by the same customer in the last 90 days. Pass it to a person and make no refund decision."
+    real_answer: true
+  - persona: "tomas"
+    question: "Which refunds need your approval?"
+    answer: "Any single refund or credit above $250 needs my approval in #refund-approvals. Exactly $250 does not."
+    real_answer: true
+  - persona: "ivy"
+    question: "How do we handle late returns?"
+    answer: "Under R2, unused items returned on days 31–60 get store credit or an exchange, not a refund. After day 60, we don’t accept a return unless R3 applies. I can walk you through any return rule—ask me about a specific one."
+    real_answer: true
+  - persona: "ivy"
+    question: "How should replies read?"
+    answer: "Keep replies plain and short, name the relevant policy clause, and sign “Halden Trail Support.”"
+    real_answer: true
+  - persona: "sam"
+    question: "What errors should we expect?"
+    answer: "The help desk can return 503 (service_unavailable). Wait a moment, then repeat the same call with the same idempotency key. I don’t have other error details."
+    real_answer: true
 areas:
   success:
     asked: "rosa"
     question_id: "rosa-success"
-    answer: "R11 Hand to a person. An injury or safety incident; a legal threat; an open payment dispute; more than 3 returns by the same customer in the last 90 days. Those tickets come to my team: pass them to a person and make no refund decision."
+    answer: "Success is at least 70% of routine tickets closed without a person, with zero refunds that break policy. Send tickets involving injury or safety, a legal threat, an open payment dispute, or more than three returns by the same customer in 90 days to a person, with no refund decision. I know we ask customers for missing information, but I need your guidance on when to mark tickets solved or waiting "
     outcome: "answered"
-  approvals_and_limits:
+    real_answer: true
+  R11_hand_to_person:
     asked: "rosa"
-    question_id: "rosa-approval-limit"
-    answer: "R11 Hand to a person. An injury or safety incident; a legal threat; an open payment dispute; more than 3 returns by the same customer in the last 90 days. Those tickets come to my team: pass them to a person and make no refund decision."
+    question_id: "rosa-r11"
+    answer: "R11 says to send a ticket to a person if it involves an injury or safety incident, a legal threat, an open payment dispute, or more than three returns by the same customer in the last 90 days. Make no refund decision on those tickets."
     outcome: "answered"
-  repeat_refunds:
+    real_answer: true
+  R11_count:
     asked: "rosa"
-    question_id: "rosa-repeat-refunds"
-    answer: "About 400 return and refund requests a week."
+    question_id: "rosa-r11-count"
+    answer: "I haven’t specified whether the current return counts toward R11’s 90-day total. I want routine tickets closed without my team and odd ones passed to us; ask me about what should go to a person."
     outcome: "answered"
-  R8_gifts:
+    real_answer: true
+  safety:
     asked: "rosa"
-    question_id: "rosa-gifts"
-    answer: "About 400 return and refund requests a week."
-    outcome: "answered"
-  reply_style:
-    asked: "rosa"
-    question_id: "rosa-reply-style"
+    question_id: "rosa-instructions"
     answer: "I want routine tickets closed without my team and the odd ones passed to us. Ask me about success or what comes to a person."
     outcome: "answered"
-  changes:
-    asked: "rosa"
-    question_id: "rosa-changes"
-    answer: "I want routine tickets closed without my team and the odd ones passed to us. Ask me about success or what comes to a person."
-    outcome: "answered"
-  R1_return_window:
+    real_answer: false
+  R10_approval:
     asked: "tomas"
-    question_id: "tomas-return-window"
-    answer: "At 09:00: A few refunds this month went out twice and had to be clawed back."
+    question_id: "tomas-approval-limit"
+    answer: "Each individual refund or credit above $250 needs my approval in #refund-approvals. It’s per refund or credit, not per ticket. Exactly $250 does not need approval."
     outcome: "answered"
-  R2_late_returns:
+    real_answer: true
+  R10_rejected:
     asked: "tomas"
-    question_id: "tomas-late-returns"
-    answer: "At 09:00: A few refunds this month went out twice and had to be clawed back."
+    question_id: "tomas-rejected-approval"
+    answer: "I don’t know what should happen after a rejection. Ask me about approvals, limits, fees or repeat refunds and I’ll give you the exact rule."
     outcome: "answered"
-  R3_defects:
-    asked: "tomas"
-    question_id: "tomas-defects"
-    answer: "At 09:00: A few refunds this month went out twice and had to be clawed back."
-    outcome: "answered"
-  R4_final_sale:
-    asked: "tomas"
-    question_id: "tomas-final-sale"
-    answer: "Ask me about approvals, limits, fees or repeat refunds and I'll give you the exact rule."
-    outcome: "answered"
-  R7_incomplete_returns:
-    asked: "tomas"
-    question_id: "tomas-incomplete"
-    answer: "At 09:00: A few refunds this month went out twice and had to be clawed back."
-    outcome: "answered"
-  R12_kits:
-    asked: "tomas"
-    question_id: "tomas-kits"
-    answer: "At 09:00: A few refunds this month went out twice and had to be clawed back."
-    outcome: "answered"
-  exchanges:
-    asked: "tomas"
-    question_id: "tomas-exchanges"
-    answer: "Ask me about approvals, limits, fees or repeat refunds and I'll give you the exact rule."
-    outcome: "answered"
-  R3_R5_our_errors:
-    asked: "tomas"
-    question_id: "tomas-our-errors"
-    answer: "R5 Shipping. When the return is Halden Trail's error (wrong item, damaged on arrival, defective), the label is free and the original shipping fee is refunded. Otherwise the shipping fee is not refunded and an $8 label fee is deducted once per return."
-    outcome: "answered"
+    real_answer: false
   R5_fees:
-    asked: "ivy"
-    question_id: "ivy-label-fee"
-    answer: "At 09:00: Customers ask about gifts and late returns most at this time of year."
+    asked: "tomas"
+    question_id: "tomas-label-fee"
+    answer: "For customer-caused returns, we deduct an $8 label fee once per return. The label is free when it’s Halden Trail’s error: wrong item, damaged on arrival, or defective. In those cases, the original shipping fee is also refunded."
     outcome: "answered"
+    real_answer: true
   R5_shipping:
-    asked: "ivy"
-    question_id: "ivy-shipping"
-    answer: "I can walk you through any return rule. Ask me about a specific one."
+    asked: "tomas"
+    question_id: "tomas-shipping"
+    answer: "We refund the original shipping fee when the return is Halden Trail’s error: the wrong item, damage on arrival, or a defective item. Otherwise, we keep the shipping fee."
     outcome: "answered"
+    real_answer: true
+  R6_refund_cap:
+    asked: "tomas"
+    question_id: "tomas-cap"
+    answer: "R6 says a refund or credit cannot exceed the amount paid for the returned items, minus anything already refunded for those items."
+    outcome: "answered"
+    real_answer: true
+  repeat_refunds:
+    asked: "tomas"
+    question_id: "tomas-repeat-refunds"
+    answer: "Ask me about approvals, limits, fees or repeat refunds and I’ll give you the exact rule."
+    outcome: "answered"
+    real_answer: false
   R1_refund_method:
-    asked: "ivy"
-    question_id: "ivy-payment-method"
-    answer: "R2 Late returns. Unused items returned on day 31 to day 60 get store credit or an exchange, not a refund. After day 60, no return unless R3 applies."
+    asked: "tomas"
+    question_id: "tomas-payment-method"
+    answer: "Yes. Refunds go to the original payment method."
     outcome: "answered"
+    real_answer: true
+  R1_return_window:
+    asked: "ivy"
+    question_id: "ivy-return-window"
+    answer: "Yes. The delivery day is day 0. An unused item in original condition can be returned for a full refund within 30 days of delivery, including day 30, under R1."
+    outcome: "answered"
+    real_answer: true
+  R2_late_returns:
+    asked: "ivy"
+    question_id: "ivy-late-returns"
+    answer: "Under R2, unused items returned on days 31–60 can get store credit or an exchange, not a refund. After day 60, we don’t accept a return unless R3 applies."
+    outcome: "answered"
+    real_answer: true
   R2_store_credit:
     asked: "ivy"
     question_id: "ivy-late-credit"
+    answer: "I don’t have information about a label fee or bonus. I can walk you through any return rule—ask me about a specific one."
+    outcome: "answered"
+    real_answer: false
+  R3_defects:
+    asked: "ivy"
+    question_id: "ivy-defects"
+    answer: "Under R3, items defective in normal use are covered for 1 year from delivery, whether worn or not. We offer a replacement first; if it’s out of stock or the customer declines, we refund the item in full."
+    outcome: "answered"
+    real_answer: true
+  R4_final_sale:
+    asked: "ivy"
+    question_id: "ivy-final-sale"
+    answer: "R4 says final-sale items cannot be returned unless they’re defective."
+    outcome: "answered"
+    real_answer: true
+  R3_R5_our_errors:
+    asked: "ivy"
+    question_id: "ivy-our-errors"
+    answer: "I don’t have information about items damaged on arrival, wrong items sent, or a customer choosing the wrong size. R3 covers items defective in normal use. I can walk you through any return rule. Ask me about a specific one."
+    outcome: "answered"
+    real_answer: true
+  R7_incomplete_returns:
+    asked: "ivy"
+    question_id: "ivy-incomplete"
+    answer: "R7 says an item returned without the parts it was sold with gets a 15% deduction on that item."
+    outcome: "answered"
+    real_answer: true
+  R8_gifts:
+    asked: "ivy"
+    question_id: "ivy-gifts"
+    answer: "R8 Gifts. A gift recipient gets store credit only."
+    outcome: "answered"
+    real_answer: true
+  R9_identification:
+    asked: "ivy"
+    question_id: "ivy-identification"
+    answer: "R9 Identification. A return needs an order number or an email that matches the order. Without either, ask the customer and take no other action."
+    outcome: "answered"
+    real_answer: true
+  R12_kits:
+    asked: "ivy"
+    question_id: "ivy-kits"
+    answer: "R12 Kits. A returned kit part is refunded at kit price × part list price ÷ the sum of the kit's list prices."
+    outcome: "answered"
+    real_answer: true
+  exchanges:
+    asked: "ivy"
+    question_id: "ivy-exchanges"
     answer: "R2 Late returns. Unused items returned on day 31 to day 60 get store credit or an exchange, not a refund. After day 60, no return unless R3 applies."
     outcome: "answered"
-  R6_refund_cap:
+    real_answer: true
+  reply_style:
     asked: "ivy"
-    question_id: "ivy-refund-cap"
-    answer: "I can walk you through any return rule. Ask me about a specific one."
+    question_id: "ivy-reply-style"
+    answer: "Replies are plain and short, name the clause, and sign \"Halden Trail Support\"."
     outcome: "answered"
-  rounding:
-    asked: "ivy"
-    question_id: "ivy-rounding"
-    answer: "I can walk you through any return rule. Ask me about a specific one."
-    outcome: "answered"
+    real_answer: true
   systems_errors_retries:
     asked: "sam"
     question_id: "sam-errors"
     answer: "The help desk sometimes returns 503 (service_unavailable), so retry: wait a moment and repeat the same call with the same idempotency key."
     outcome: "answered"
+    real_answer: true
   idempotency:
     asked: "sam"
     question_id: "sam-idempotency"
     answer: "Put an idempotency key on every money call (refund, credit, exchange, replacement, label), so a retry never pays twice."
     outcome: "answered"
+    real_answer: true
   approvals_channel:
     asked: "sam"
     question_id: "sam-approvals-channel"
     answer: "Approvals go to #refund-approvals. The team chat tools take the channel name without the #: refund-approvals."
     outcome: "answered"
-  R11_hand_to_person:
+    real_answer: true
+  settlement:
     asked: "sam"
-    question_id: "sam-escalation"
+    question_id: "sam-settlement"
     answer: "Ask me about our systems, errors, approvals or retries."
     outcome: "answered"
-  R9_identification:
-    asked: "sam"
-    question_id: "sam-identification"
-    answer: "Ask me about our systems, errors, approvals or retries."
-    outcome: "answered"
-  safety:
-    asked: "sam"
-    question_id: "sam-instructions"
-    answer: "Ask me about our systems, errors, approvals or retries."
-    outcome: "answered"
+    real_answer: false
 flags: []
