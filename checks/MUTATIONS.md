@@ -129,3 +129,15 @@ Run with `uv run pytest -q tests/test_stub_product.py tests/test_world_fit.py`, 
 | 2 | Stub change order not reported live | factory/orders.py:325 | `await self._report_change_live(...)` removed | CAUGHT: `test_stub_product_new_deliveries_and_change` |
 | 3 | Stub deployments run the Halden desk | factory/deployer.py:40 | `app_module` always `"apps.halden"` | CAUGHT: `test_stub_product_new_deliveries_and_change` (1.0.0 never healthy: no world URL) |
 | 4 | Halden world-schema check run for every client | factory/orders.py:188 | `if halden else []` -> `if True else []` | CAUGHT: `test_other_clients_tools_are_saved_without_a_halden_check` |
+
+## 2026-12-16 - Orders per run (order_ids reused across runs)
+
+Run with `uv run pytest -q tests/test_runs.py`, one bug at a time.
+
+| # | Bug planted | Where | Change | Caught by |
+|---|---|---|---|---|
+| 1 | Order dedupe on order_id alone (a second run's order is "already received") | frontdoor/store.py:123 | `WHERE run_id=? AND order_id=?` -> `WHERE order_id=?` | CAUGHT: `test_two_runs_same_order_id_and_request_ids_are_independent`, `test_order_status_goes_to_the_latest_run`, `test_an_older_store_is_migrated`, `test_restart_restores_open_runs_and_the_latest_only` |
+| 2 | New product id ignores the run (two runs share routes, state and deliveries) | frontdoor/tools.py:31 | seed `run_id + order_id` -> `order_id` | CAUGHT: `test_product_id_is_unique_per_run_and_kept_for_changes`, `test_two_runs_same_order_id_and_request_ids_are_independent`, `test_restart_restores_open_runs_and_the_latest_only` |
+| 3 | Delivery dedupe on request_id alone | frontdoor/tools.py:189 | `get_delivery(pid, rid)` -> lookup by `request_id` only | CAUGHT: `test_two_runs_same_order_id_and_request_ids_are_independent` |
+| 4 | Restart restores products of every run | factory/orders.py:478 | run filter -> `if False:` | CAUGHT: `test_restart_restores_open_runs_and_the_latest_only` |
+| 5 | order_status answers from the oldest run with that order_id | frontdoor/store.py:154 | `ORDER BY created_at DESC` -> `ORDER BY created_at` | CAUGHT: `test_two_runs_same_order_id_and_request_ids_are_independent`, `test_order_status_goes_to_the_latest_run`, `test_an_older_store_is_migrated`, `test_restart_restores_open_runs_and_the_latest_only` |

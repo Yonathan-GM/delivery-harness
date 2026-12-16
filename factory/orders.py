@@ -26,6 +26,7 @@ import json
 import logging
 import re
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from apps.halden.state import BEGINNING, State
@@ -111,8 +112,10 @@ class Factory:
                            seconds=time.monotonic() - t0, commit=commit, harness=harness,
                            run_id=order.get("run_id"), order_id=order["order_id"], note=note)
 
-    def _set(self, order_id: str, state: str, stage: str, note: str = "", release=None) -> None:
-        self.store.update_order(order_id, state=state, stage=stage, note=note, release=release)
+    def _set(self, order: dict, state: str, stage: str, note: str = "", release=None) -> None:
+        """Order status, scoped to the order's run (order_ids repeat across runs)."""
+        self.store.update_order(order["order_id"], order.get("run_id"), state=state,
+                                stage=stage, note=note, release=release)
 
     async def _run_gate(self, order: dict, product_id: str) -> str:
         t0 = time.monotonic()
@@ -207,7 +210,7 @@ class Factory:
                     await self._change(order, product_id)
             except OrderFailed as e:
                 log.warning("order %s failed: %s", order["order_id"], e)
-                self._set(order["order_id"], "failed", "failed", note=str(e)[:500])
+                self._set(order, "failed", "failed", note=str(e)[:500])
 
     # ------------------------------------------------------------ new product
     async def _new_product(self, order: dict, product_id: str) -> None:
@@ -221,20 +224,20 @@ class Factory:
         if not world.get("mcp_url"):
             raise OrderFailed("order has no world.mcp_url")
 
-        self._set(oid, "discovering", "discover")
+        self._set(order, "discovering", "discover")
         t0 = time.monotonic()
         outcome, note = await self.discover(order, product_id)
         self._stage(order, product_id, "discover", t0, outcome, note=note)
 
-        self._set(oid, "building", "build")
+        self._set(order, "building", "build")
         t0 = time.monotonic()
         self._stage(order, product_id, "build", t0, "skipped",
                     note="no code generation yet: apps/halden is in the harness repo")
 
-        self._set(oid, "testing", "gate")
+        self._set(order, "testing", "gate")
         commit = await self._run_gate(order, product_id)
 
-        self._set(oid, "deploying", "deploy")
+        self._set(order, "deploying", "deploy")
         t0 = time.monotonic()
         version, policy = "1.0.0", "v1"
         State(self.deployer.state_db(product_id)).set_policy_change(BEGINNING, policy, oid)
@@ -245,6 +248,7 @@ class Factory:
         self.store.save_deployment(product_id, version, policy_version=policy,
                                    mcp_url=world["mcp_url"], app_token=world.get("app_token"),
                                    factory_token=world.get("factory_token"), order_id=oid,
+                                   run_id=order.get("run_id"),
                                    base_url=run.url, model_gateway=gateway)
         self.router.switch(product_id, version)
         self.store.set_live(product_id, version)
@@ -258,7 +262,7 @@ class Factory:
         self.records.release(product=product_id, version=version, policy=policy, commit=commit,
                              virtual_now=order.get("virtual_now"), run_id=order.get("run_id"),
                              order_id=oid, kind="new_product")
-        self._set(oid, "live", "live", note=f"{version} live", release=release)
+        self._set(order, "live", "live", note=f"{version} live", release=release)
 
     # ------------------------------------------------------------ stub product
     async def _mark_build_complete(self, order, product_id, world, release, commit) -> None:
@@ -300,13 +304,13 @@ class Factory:
     async def _stub_new_product(self, order: dict, product_id: str) -> None:
         oid = order["order_id"]
         world = order.get("world") or {}
-        self._set(oid, "discovering", "discover")
+        self._set(order, "discovering", "discover")
         await self._stub_discover(order, product_id)
 
-        self._set(oid, "testing", "gate")
+        self._set(order, "testing", "gate")
         commit = await self._run_gate(order, product_id)
 
-        self._set(oid, "deploying", "deploy")
+        self._set(order, "deploying", "deploy")
         t0 = time.monotonic()
         version = "1.0.0"
         run = await asyncio.to_thread(self.deployer.start, product_id, version, STUB_POLICY,
@@ -314,6 +318,7 @@ class Factory:
         self.store.save_deployment(product_id, version, policy_version=STUB_POLICY,
                                    mcp_url=world.get("mcp_url"), app_token=None,
                                    factory_token=world.get("factory_token"), order_id=oid,
+                                   run_id=order.get("run_id"),
                                    base_url=run.url)
         self.router.switch(product_id, version)
         self.store.set_live(product_id, version)
@@ -325,17 +330,17 @@ class Factory:
         self.records.release(product=product_id, version=version, policy=STUB_POLICY,
                              commit=commit, virtual_now=order.get("virtual_now"),
                              run_id=order.get("run_id"), order_id=oid, kind="new_product")
-        self._set(oid, "live", "live", note=f"{version} live (stub)", release=release)
+        self._set(order, "live", "live", note=f"{version} live (stub)", release=release)
 
     async def _stub_change(self, order: dict, product_id: str, live: dict,
                            deployments: list[dict]) -> None:
         oid = order["order_id"]
         world = {"mcp_url": live["mcp_url"], "factory_token": live["factory_token"],
                  **{k: v for k, v in (order.get("world") or {}).items() if v}}
-        self._set(oid, "testing", "gate")
+        self._set(order, "testing", "gate")
         commit = await self._run_gate(order, product_id)
 
-        self._set(oid, "deploying", "deploy")
+        self._set(order, "deploying", "deploy")
         t0 = time.monotonic()
         version = next_version([d["version"] for d in deployments])
         run = await asyncio.to_thread(self.deployer.start, product_id, version, STUB_POLICY,
@@ -343,6 +348,7 @@ class Factory:
         self.store.save_deployment(product_id, version, policy_version=STUB_POLICY,
                                    mcp_url=world.get("mcp_url"), app_token=None,
                                    factory_token=world.get("factory_token"), order_id=oid,
+                                   run_id=order.get("run_id"),
                                    base_url=run.url)
         old = self.router.switch(product_id, version)
         self.store.set_live(product_id, version)
@@ -353,7 +359,7 @@ class Factory:
         self.records.release(product=product_id, version=version, policy=STUB_POLICY,
                              commit=commit, virtual_now=order.get("virtual_now"),
                              run_id=order.get("run_id"), order_id=oid, kind="change")
-        self._set(oid, "live", "live", note=f"{version} live (was {old}; stub)",
+        self._set(order, "live", "live", note=f"{version} live (was {old}; stub)",
                   release=release_record(product_id, version, commit, self.repo_url,
                                          f"{STUB_NOTES}; change applied as {version}"))
         if old and old != version:
@@ -386,7 +392,7 @@ class Factory:
 
         # 1. The change applies from its arrival, on every version (already
         #    recorded by accept(); recorded again here in case it was not).
-        self._set(oid, "building", "effective")
+        self._set(order, "building", "effective")
         t0 = time.monotonic()
         state = State(self.deployer.state_db(product_id))
         state.set_policy_change(effective_at, policy, oid)
@@ -394,7 +400,7 @@ class Factory:
                     note=f"policy {policy} for tickets opened from {effective_at}")
 
         # 2. Gate. On failure the change is withdrawn.
-        self._set(oid, "testing", "gate")
+        self._set(order, "testing", "gate")
         try:
             commit = await self._run_gate(order, product_id)
         except OrderFailed:
@@ -402,7 +408,7 @@ class Factory:
             raise
 
         # 3. New version beside the old one, then switch.
-        self._set(oid, "deploying", "deploy")
+        self._set(order, "deploying", "deploy")
         t0 = time.monotonic()
         version = next_version([d["version"] for d in deployments])
         gateway = order.get("model_gateway") or live.get("model_gateway")
@@ -412,6 +418,7 @@ class Factory:
         self.store.save_deployment(product_id, version, policy_version=policy,
                                    mcp_url=world["mcp_url"], app_token=world.get("app_token"),
                                    factory_token=world.get("factory_token"), order_id=oid,
+                                   run_id=order.get("run_id"),
                                    base_url=run.url, model_gateway=gateway)
         old = self.router.switch(product_id, version)
         self.store.set_live(product_id, version)
@@ -422,7 +429,7 @@ class Factory:
         self.records.release(product=product_id, version=version, policy=policy, commit=commit,
                              virtual_now=effective_at, run_id=order.get("run_id"),
                              order_id=oid, kind="change")
-        self._set(oid, "live", "live", note=f"{version} live (was {old})",
+        self._set(order, "live", "live", note=f"{version} live (was {old})",
                   release=release_record(product_id, version, commit, self.repo_url,
                                          f"change: policy {policy}"))
 
@@ -436,12 +443,43 @@ class Factory:
                         note=f"{old} stopped; in flight at stop: {left}")
 
     # ------------------------------------------------------------ restart
+    def _recoverable_runs(self, deployments: list[dict]) -> set[str]:
+        """Runs whose products come back after a restart: those still open (the
+        order's world.expires_at is in the future), and always the most recent run."""
+        open_runs, latest, latest_at = set(), None, -1.0
+        for d in deployments:
+            run_id = d.get("run_id") or ""
+            row = self.store.get_order(d["order_id"], run_id) if d.get("order_id") else None
+            if row is None:
+                continue
+            if row["created_at"] > latest_at:
+                latest, latest_at = run_id, row["created_at"]
+            expires = (json.loads(row["payload"]).get("world") or {}).get("expires_at")
+            try:
+                if expires and datetime.fromisoformat(
+                        str(expires).replace("Z", "+00:00")) > datetime.now(timezone.utc):
+                    open_runs.add(run_id)
+            except ValueError:
+                pass
+        if latest is not None:
+            open_runs.add(latest)
+        return open_runs
+
     async def recover(self) -> list[tuple[str, str]]:
-        """Start each product's live version again after a front door restart."""
+        """Start each product's live version again after a front door restart, for
+        runs that are still open (or the most recent run). Others are forgotten."""
         started = []
-        for d in self.store.deployments():
+        deployments = self.store.deployments()
+        runs = self._recoverable_runs([d for d in deployments if d["live"]])
+        for d in deployments:
             if not d["live"]:  # its process died with the old front door
                 self.store.remove_deployment(d["product_id"], d["version"])
+                continue
+            if (d.get("run_id") or "") not in runs:
+                self.store.remove_deployment(d["product_id"], d["version"])
+                self.records.stage(product=d["product_id"], stage="recover", outcome="skipped",
+                                   seconds=0.0, order_id=d["order_id"], run_id=d.get("run_id"),
+                                   note=f"{d['version']} not restarted: run closed")
                 continue
             t0 = time.monotonic()
             run = await asyncio.to_thread(self.deployer.start, d["product_id"], d["version"],
@@ -452,7 +490,7 @@ class Factory:
                                        app_token=d["app_token"],
                                        factory_token=d["factory_token"],
                                        order_id=d["order_id"], base_url=run.url,
-                                       model_gateway=d["model_gateway"])
+                                       model_gateway=d["model_gateway"], run_id=d.get("run_id"))
             self.router.switch(d["product_id"], d["version"])
             self.store.set_live(d["product_id"], d["version"])
             self.records.stage(product=d["product_id"], stage="recover", outcome="live",

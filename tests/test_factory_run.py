@@ -328,7 +328,7 @@ def _full_run(run: Run):
     # Each request served once; each ticket asked for approval once, paid nothing.
     rids = [rid for *_, rid, _ in results]
     assert len(rids) == len(set(rids))
-    assert all(run.store.get_delivery(rid)["repeats"] == 0 for rid in rids)
+    assert all(run.store.get_delivery(pid, rid)["repeats"] == 0 for rid in rids)
     # subject = the ticket id
     approvals = [a["subject"] for a in run.world.of("teamchat_request_approval")]
     for _, _, tid, _, _ in results:

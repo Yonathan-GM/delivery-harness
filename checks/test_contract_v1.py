@@ -270,7 +270,7 @@ def test_order_status_release_is_the_version_string(world, via):
     t, store = transport(world, via), world["store"]
     oid = f"contract-live-{via}"
     t.call("submit_order", {"order_id": oid, "kind": "new_product"})
-    store.update_order(oid, state="live", stage="live", note=None,
+    store.update_order(oid, None, state="live", stage="live", note=None,
                        release={"product_id": "p", "version": "1.0.0", "repo_url": None,
                                 "commit_sha": None, "notes": "gate passed"})
     data, err = t.call("order_status", {"order_id": oid})

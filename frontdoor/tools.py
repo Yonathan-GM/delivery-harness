@@ -21,10 +21,15 @@ OrderHandler = Callable[[dict, str], Awaitable[None]]
 
 
 def make_product_id(order: dict) -> str:
+    """A change order keeps the product_id it is given. A new product's id is unique
+    per run (a short hash of run_id + order_id): Sim Hours reuses order_ids across
+    runs, and routes, state DBs, deployments and delivery dedupe hang off this id."""
     if order.get("kind") == "change" and order.get("product_id"):
         return order["product_id"]
     slug = re.sub(r"[^a-z0-9]+", "-", (order.get("client_name") or "product").lower()).strip("-")
-    digest = hashlib.sha256(order["order_id"].encode()).hexdigest()[:6]
+    run_id = str(order.get("run_id") or "")
+    seed = f"{run_id}\n{order['order_id']}" if run_id else order["order_id"]
+    digest = hashlib.sha256(seed.encode()).hexdigest()[:8]
     return f"{slug[:30]}-{digest}"
 
 
@@ -152,10 +157,11 @@ class Tools:
             await self.on_order(order, product_id)
         except Exception as e:  # never let a build crash the front door
             log.exception("order %s failed", order["order_id"])
-            self.store.update_order(order["order_id"], state="failed", stage="error",
-                                    note=str(e)[:500])
+            self.store.update_order(order["order_id"], order.get("run_id"), state="failed",
+                                    stage="error", note=str(e)[:500])
 
     async def order_status(self, args: dict) -> dict:
+        # order_status only gets order_id: the latest run that has it answers.
         row = self.store.get_order(args.get("order_id", ""))
         if not row:
             raise ValueError("unknown order_id")
@@ -174,13 +180,15 @@ class Tools:
             if not args.get(key):
                 raise ValueError(f"missing {key}")
         rid = str(args["request_id"])
+        pid = str(args["product_id"])
         received_at = time.time()
-        # One lock per request_id: a repeat that arrives while the first is
-        # still running waits for it and then gets the same answer.
-        async with self._delivery_locks[rid]:
-            existing = self.store.get_delivery(rid)
+        # One lock per (product, request_id): a repeat that arrives while the first
+        # is still running waits for it and then gets the same answer. Product ids
+        # are per run, so the same request_id in another run is another delivery.
+        async with self._delivery_locks[(pid, rid)]:
+            existing = self.store.get_delivery(pid, rid)
             if existing:
-                self.store.mark_repeat(rid)
+                self.store.mark_repeat(pid, rid)
                 return deliver_output(rid, json.loads(existing["result"]))
             try:
                 timeout = max(5.0, settings.deliver_deadline - 5.0)
@@ -197,7 +205,8 @@ class Tools:
                                             "summary": f"app error: {type(e).__name__}"})
             app_result = app_result if isinstance(app_result, dict) else {}
             result = deliver_output(rid, {**app_result, "served_by_version": version})
-            self.store.save_delivery({**args, "request_id": rid}, result, received_at)
+            self.store.save_delivery({**args, "request_id": rid, "product_id": pid}, result,
+                                     received_at)
             return result
 
 
