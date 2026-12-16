@@ -293,19 +293,43 @@ def shape_issues(order: Order) -> list[str]:
     return issues
 
 
-def count_returns(raw: Any) -> int:
-    if isinstance(raw, int):
+RETURN_DATE_FIELDS = ("arrived_at", "arrived_on", "arrival_date", "received_at",
+                      "received_on", "returned_at", "returned_on", "date", "created_at")
+
+
+def _int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def count_returns(raw: Any, today: date | None = None, days: int = 90) -> int | None:
+    """helpdesk_customer_returns -> the number of returns in the last `days` days.
+    Accepts an int, {"count": n}, a list, or {"returns": [...]}; listed returns that
+    carry a date are counted only inside the window (by arrival). None: the shape
+    is not one we know, so R11's count cannot be checked (never read as 0)."""
+    if _int(raw):
         return raw
+    items = None
     if isinstance(raw, list):
-        return len(raw)
-    if isinstance(raw, dict):
-        for k in ("count", "returns_count", "total"):
-            if isinstance(raw.get(k), int) and not isinstance(raw.get(k), bool):
-                return raw[k]
-        for k in ("returns", "items", "results"):
-            if isinstance(raw.get(k), list):
-                return len(raw[k])
-    return 0
+        items = raw
+    elif isinstance(raw, dict):
+        if _int(raw.get("count")):
+            return raw["count"]
+        if isinstance(raw.get("returns"), list):
+            items = raw["returns"]
+    if items is None:
+        return None
+    count = 0
+    for item in items:
+        when = _first(item, *RETURN_DATE_FIELDS) if isinstance(item, dict) else None
+        if today is not None and when is not None:
+            try:
+                day = date.fromisoformat(str(when)[:10])
+            except ValueError:
+                day = None           # undated in effect: counted (the safer side)
+            if day is not None and (today - day).days > days:
+                continue
+        count += 1
+    return count
 
 
 def order_list(raw: Any) -> list:

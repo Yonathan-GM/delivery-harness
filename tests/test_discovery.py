@@ -185,3 +185,46 @@ def test_people_are_read_from_personas_too():
                          {"id": "p-tomas", "display_name": "Tomás Ruiz"}]}
     ids = persona_ids(view)
     assert ids["rosa"] == "rosa-mendes" and ids["tomas"] == "p-tomas"
+
+
+class OddViewWorld(FakeFactoryWorld):
+    """view in a shape we cannot read people from (and a credential-like field)."""
+
+    def view(self):
+        self.calls.append(("view",))
+        return {"run": {"clock": "14:00", "phase": {"id": "order"}},
+                "cast": [{"who": "Rosa Mendes"}], "session_token": "tok-should-not-be-saved"}
+
+
+def test_no_parsable_people_falls_back_to_brief_ids_and_logs_view_keys(tmp_path, caplog):
+    world = OddViewWorld()
+    sample = tmp_path / "samples" / "view.json"
+    d = Discovery(world, tmp_path / "conversations" / "run-1.jsonl",
+                  tmp_path / "mold" / "halden.yaml", run_id="run-1", order_id="o-1",
+                  view_sample=sample)
+    with caplog.at_level(logging.WARNING, logger="factory"):
+        d.run()
+    asked = {c[1] for c in world.calls if c[0] == "ask_person"}
+    assert asked == {"rosa", "tomas", "ivy", "sam"}                # asked anyway
+    [view_row] = [r for r in d.log_rows if r["kind"] == "view"]
+    assert view_row["fallback"] == "brief persona ids"
+    assert view_row["view_keys"] == ["run", "run.clock", "run.phase", "cast", "cast[].who",
+                                     "session_token"]
+    assert "run.phase" in caplog.text and "Rosa Mendes" not in caplog.text  # keys, no values
+    saved = json.loads(sample.read_text())                     # full response, minus secrets
+    assert saved["cast"] == [{"who": "Rosa Mendes"}] and saved["session_token"] == "[removed]"
+    assert "tok-should-not-be-saved" not in sample.read_text()
+
+
+def test_factory_saves_view_each_run_and_the_gate_ignores_samples(tmp_path):
+    world = FakeFactoryWorld()
+    f = Factory(Store(str(tmp_path / "fd.db")), Router(), workdir=tmp_path / "work",
+                records=Records(tmp_path / "rec"), world_client=lambda *_a: world)
+    order = {"order_id": "o-9", "run_id": "run-9", "kind": "new_product",
+             "world": {"mcp_url": "https://simhours.example/api/mcp/runs/run-9",
+                       "factory_token": "factory-token-xyz"}}
+    asyncio.run(f.discover(order, "p"))
+    view = tmp_path / "rec" / "docs" / "world-samples" / "halden-2.0.0" / "view.json"
+    assert json.loads(view.read_text())["people"] == PEOPLE
+    assert "factory-token-xyz" not in view.read_text()
+    assert "docs/world-samples/" in RECORD_PATHS

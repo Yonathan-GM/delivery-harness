@@ -1,6 +1,8 @@
 """The desk on halden-trail 2.0.0's real operations (World Viewer): shipping line,
 credit_line's customer, a label per line, exchange skus, R11 by customer id, R6 credited,
 approval subject and reason."""
+import json
+
 import pytest
 
 from apps.halden.policy import V1
@@ -236,3 +238,49 @@ def test_refund_without_a_customer_id_still_goes_ahead(desk):
     d.handle({"kind": "ticket.created", "virtual_now": VNOW,
               "payload": {"ticket_id": "T-26", "order_id": "HT-26"}})
     assert w.money() == [("refund", 17200)] and w.statuses["T-26"] == "solved"
+
+
+# ---- R11 count: readable shapes only; anything else -> a person ---------------------------
+from datetime import date  # noqa: E402
+
+from apps.halden.world import count_returns  # noqa: E402
+
+
+@pytest.mark.parametrize("raw,expected", [
+    (4, 4),
+    ({"count": 2}, 2),
+    ([{"id": "r1"}, {"id": "r2"}], 2),
+    ({"returns": [{"arrived_at": "2026-12-01"}, {"arrived_at": "2026-08-01"},
+                  {"arrived_on": "2026-09-20T10:00:00Z"}, {"id": "undated"}]}, 3),
+    ({"returns": []}, 0),
+    (True, None), ({"count": "3"}, None), ({"total_returns": 3}, None), ("three", None),
+    (None, None), ({"count": -1}, None),
+])
+def test_count_returns_shapes(raw, expected):
+    assert count_returns(raw, date(2026, 12, 14), 90) == expected
+
+
+def test_unreadable_returns_answer_goes_to_a_person_and_is_saved(tmp_path):
+    w = FakeWorld()
+    samples = tmp_path / "samples"
+    d = Desk(w, State(str(tmp_path / "s.db")), V1, KeywordReader(), "1.0.0", samples_dir=samples)
+    w.add_order(order("HT-30", "q@x.com", [("Rain jacket", 18000, {})]))
+    odd = {"customer": "cus_x", "summary": {"recent": "a few"}}
+    w.helpdesk_customer_returns = lambda customer, days: odd
+    out = ticket(d, w, "T-30", "q@x.com", "Rain jacket unused, refund please.", "HT-30")
+    assert out["status"] == "handled" and "could not be checked" in out["summary"]
+    assert w.money() == [] and w.statuses["T-30"] == "with_person"     # never read as 0
+    [note] = [a["text"] for a in w.of("helpdesk_note")]
+    assert "R11" in note and "could not be checked" in note
+    assert json.loads((samples / "customer_returns.json").read_text()) == odd
+
+
+def test_dated_returns_outside_90_days_do_not_count(tmp_path):
+    w = FakeWorld()
+    d = Desk(w, State(str(tmp_path / "s.db")), V1, KeywordReader(), "1.0.0",
+             samples_dir=tmp_path / "samples")
+    w.add_order(order("HT-31", "r@x.com", [("Rain jacket", 18000, {})]))
+    old = [{"arrived_at": "2026-06-01"}] * 5 + [{"arrived_at": "2026-12-01"}]
+    w.helpdesk_customer_returns = lambda customer, days: {"returns": old}
+    ticket(d, w, "T-31", "r@x.com", "Rain jacket unused, refund please.", "HT-31")
+    assert w.money() == [("refund", 17200)]               # 1 recent return: R11 not hit

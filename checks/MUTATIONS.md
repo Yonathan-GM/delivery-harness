@@ -154,3 +154,16 @@ Run with `uv run pytest -q tests/test_world_samples.py`, one bug at a time.
 | 4 | A refused hand-off still answers "handled" | apps/halden/service.py:149 | `failed = signal[1] if signal else None` -> `failed = None` | CAUGHT: `test_rejected_only_when_not_even_the_hand_off_works` |
 | 5 | find_orders ids not fetched (customer lookup finds nothing) | apps/halden/world.py:688 | `self.payments_get_order(...)` -> `None` | CAUGHT: `test_customer_found_by_id_when_the_ticket_names_no_order` |
 | 6 | The line SHIP is not recognised as shipping | apps/halden/world.py:191 | `lid == "SHIP"` removed | SURVIVED at first: the test's SHIP line also had sku `ship`. Test changed to identify it by line id only; replanted: CAUGHT `test_the_ship_line_is_shipping` |
+
+## 2026-12-16 - Discovery and R11-count fallbacks
+
+Run with `uv run pytest -q tests/test_discovery.py tests/test_halden_world_ops.py`, one bug at a time.
+
+| # | Bug planted | Where | Change | Caught by |
+|---|---|---|---|---|
+| 1 | An unknown customer_returns shape is read as 0 | apps/halden/world.py:319 | `return None` -> `return 0` | CAUGHT: `test_count_returns_shapes` (6 cases), `test_unreadable_returns_answer_goes_to_a_person_and_is_saved` |
+| 2 | Dated returns outside 90 days still count | apps/halden/world.py:329 | window `days` -> `days * 100` | CAUGHT: `test_count_returns_shapes[raw3-3]`, `test_dated_returns_outside_90_days_do_not_count` |
+| 3 | Raw customer_returns answer not saved | apps/halden/service.py:221 | `_save_sample(...)` -> `pass` | CAUGHT: `test_unreadable_returns_answer_goes_to_a_person_and_is_saved` |
+| 4 | view's response not saved | factory/discovery.py:358 | `self._save_view(view)` -> `pass` | CAUGHT: `test_no_parsable_people_falls_back_to_brief_ids_and_logs_view_keys`, `test_factory_saves_view_each_run_and_the_gate_ignores_samples` |
+| 5 | Credential-like fields kept in view.json | factory/discovery.py:246 | `scrub` keeps every field | CAUGHT: `test_no_parsable_people_falls_back_to_brief_ids_and_logs_view_keys` |
+| 6 | view's key names not logged on fallback | factory/discovery.py:368 | `view_keys=keys` -> `view_keys=[]` | CAUGHT: `test_no_parsable_people_falls_back_to_brief_ids_and_logs_view_keys` |

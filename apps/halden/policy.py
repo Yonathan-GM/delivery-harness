@@ -162,7 +162,10 @@ def decide(facts: Facts, order: Order | None, customer_history: CustomerHistory,
     # R11 reasons that need the order.
     if order.open_dispute:
         reasons.append("open payment dispute")
-    if customer_history.recent_returns > policy.max_recent_returns:
+    if customer_history.recent_returns is None:
+        reasons.append(f"returns in the last {policy.recent_days} days could not be checked "
+                       "(the help desk's answer was not readable)")
+    elif customer_history.recent_returns > policy.max_recent_returns:
         reasons.append(f"{customer_history.recent_returns} returns in the last "
                        f"{policy.recent_days} days")
     if reasons:

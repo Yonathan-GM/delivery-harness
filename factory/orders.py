@@ -58,6 +58,7 @@ def is_halden(order: dict) -> bool:
 
 
 STUB_NOTES = "stub product: no builder for this client"
+SAMPLES_DIR = "docs/world-samples/halden-2.0.0"   # raw world answers kept to learn shapes
 
 
 def map_change(text: str) -> str | None:
@@ -139,7 +140,8 @@ class Factory:
             client=self.world_client(world["mcp_url"], world.get("factory_token", "")),
             conversations=self.records.root / "conversations" / f"{run_id}.jsonl",
             mold_path=self.records.root / "mold" / "halden.yaml",
-            run_id=run_id, order_id=order["order_id"])
+            run_id=run_id, order_id=order["order_id"],
+            view_sample=self.records.root / SAMPLES_DIR / "view.json")
         try:
             s = await asyncio.to_thread(discovery.run)
         except Exception as e:

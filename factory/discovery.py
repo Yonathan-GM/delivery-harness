@@ -237,6 +237,33 @@ def _fold(s: str) -> str:
     return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
 
 
+SECRET_KEY = re.compile(r"token|secret|password|api_?key|authorization", re.I)
+
+
+def scrub(value):
+    """A copy without any field whose name looks like a credential."""
+    if isinstance(value, dict):
+        return {k: ("[removed]" if SECRET_KEY.search(str(k)) else scrub(v))
+                for k, v in value.items()}
+    if isinstance(value, list):
+        return [scrub(v) for v in value]
+    return value
+
+
+def key_names(value, depth: int = 2, prefix: str = "") -> list[str]:
+    """Key names (never values) of a response, two levels deep: a.b, a[].b."""
+    out: list[str] = []
+    if isinstance(value, dict):
+        for k, v in value.items():
+            name = f"{prefix}{k}"
+            out.append(name)
+            if depth > 1:
+                out += key_names(v, depth - 1, f"{name}.")
+    elif isinstance(value, list) and value:
+        out += key_names(value[0], depth, prefix.rstrip(".") + "[].")
+    return out
+
+
 def _people(view) -> list:
     """The people `view` lists: "personas" in Sim Hours' view, "people" in the guide."""
     if not isinstance(view, dict):
@@ -304,6 +331,7 @@ class Discovery:
     order_id: str
     policy: PolicyConfig = V1
     log_rows: list[dict] = field(default_factory=list)
+    view_sample: Path | None = None     # docs/world-samples/halden-2.0.0/view.json
 
     def _log(self, row: dict) -> None:
         row = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -313,18 +341,37 @@ class Discovery:
         with open(self.conversations, "a") as f:
             f.write(json.dumps(row) + "\n")
 
+    def _save_view(self, view) -> None:
+        """view's full response, for learning its shape (no tokens or secrets)."""
+        if self.view_sample is None:
+            return
+        try:
+            self.view_sample.parent.mkdir(parents=True, exist_ok=True)
+            self.view_sample.write_text(json.dumps(scrub(view), indent=2, default=str) + "\n")
+        except OSError as e:
+            log.warning("view sample not saved: %s", type(e).__name__)
+
     def run(self) -> dict:
         """view, ask every question, write the mold. Returns a summary for the ledger."""
         try:
             view = self.client.view()
-            people = _people(view)
-            self._log({"kind": "view", "phase": (view or {}).get("phase"),
-                       "people": [{k: p.get(k) for k in ("id", "display_name", "role")}
-                                  for p in (people or []) if isinstance(p, dict)]})
+            self._save_view(view)
+            people = [p for p in _people(view) if isinstance(p, dict)
+                      and (p.get("id") or p.get("persona_id"))]
+            row = {"kind": "view", "phase": view.get("phase") if isinstance(view, dict) else None,
+                   "people": [{k: p.get(k) for k in ("id", "display_name", "role")}
+                              for p in people]}
+            if not people:
+                keys = key_names(view)
+                log.warning("DISCOVERY: view lists no people we can parse; asking %s by their "
+                            "brief ids. view keys: %s", ", ".join(PERSONAS), keys)
+                row.update(fallback="brief persona ids", view_keys=keys)
+            self._log(row)
         except Exception as e:
             view = {}
-            self._log({"kind": "view", "outcome": f"error: {type(e).__name__}: {str(e)[:200]}"})
-        ids = persona_ids(view)
+            self._log({"kind": "view", "outcome": f"error: {type(e).__name__}: {str(e)[:200]}",
+                       "fallback": "brief persona ids"})
+        ids = persona_ids(view)   # a persona not found in view keeps its brief id
         asked = 0
         for q in QUESTIONS:
             if asked >= MAX_QUESTIONS:

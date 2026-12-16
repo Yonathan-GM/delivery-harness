@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import time
 import logging
 import os
@@ -29,6 +30,7 @@ import threading
 from collections import Counter, defaultdict
 from dataclasses import asdict
 from datetime import date
+from pathlib import Path
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -45,6 +47,7 @@ from .world import (HttpWorld, RetryingWorld, ServiceUnavailable, WorldNotAllowe
                     to_ticket)
 
 log = logging.getLogger("halden")
+SAMPLES_DIR = Path(__file__).resolve().parents[2] / "docs" / "world-samples" / "halden-2.0.0"
 # What a missing field, a wrong type or a value that does not parse raises.
 DATA_ERRORS = (WorldShapeError, KeyError, TypeError, ValueError, AttributeError, IndexError)
 
@@ -80,8 +83,12 @@ def _outcome(payload: dict) -> str | None:
 
 
 class Desk:
-    def __init__(self, world, state: State, policy: PolicyConfig, reader: Reader, version: str):
+    def __init__(self, world, state: State, policy: PolicyConfig, reader: Reader, version: str,
+                 samples_dir: str | Path | None = None):
         self.world, self.state, self.policy = world, state, policy
+        # Raw world answers we could not read are kept here (docs/world-samples/...).
+        self.samples_dir = samples_dir if samples_dir is not None else os.environ.get(
+            "HALDEN_SAMPLES_DIR", str(SAMPLES_DIR))
         self.reader, self.version = reader, version
         self._locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
         self._guard = threading.Lock()
@@ -124,6 +131,18 @@ class Desk:
             str(data.get("status") or "settled"), event_id, timestamp)
         return {"status": "handled", "summary": f"refund {refund_id} settled"
                 + ("" if new else " (already recorded)")}
+
+    def _save_sample(self, name: str, data) -> None:
+        """Keep a raw world answer we could not read, to learn its shape (no tokens:
+        world answers carry none)."""
+        if not self.samples_dir:
+            return
+        try:
+            path = Path(self.samples_dir) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(data, indent=2, default=str) + "\n")
+        except OSError as e:
+            log.warning("sample %s not saved: %s", name, type(e).__name__)
 
     def _cannot_handle(self, payload: dict, error: Exception) -> dict:
         """A ticket whose world data is missing or does not parse never crashes the
@@ -192,8 +211,15 @@ class Desk:
                 self._report_shape(ticket_id, msg_key, order)
                 customer = order.customer_id or order.customer_email
                 # R11: returns over the last 90 days (counted by warehouse arrival).
-                history = CustomerHistory(count_returns(self.world.helpdesk_customer_returns(
-                    customer, policy.recent_days)))
+                raw_returns = self.world.helpdesk_customer_returns(customer, policy.recent_days)
+                recent = count_returns(raw_returns, today, policy.recent_days)
+                if recent is None:   # never read as 0: a person checks R11
+                    log.warning("WORLD SHAPE MISMATCH ticket %s: helpdesk_customer_returns "
+                                "answer not readable; keys: %s", ticket_id,
+                                sorted(raw_returns) if isinstance(raw_returns, dict)
+                                else type(raw_returns).__name__)
+                    self._save_sample("customer_returns.json", raw_returns)
+                history = CustomerHistory(recent)
             decision = decide(facts, order, history, today, policy)
             inputs = {"facts": facts.to_dict(), "order": order.to_dict() if order else None,
                       "history": history.recent_returns, "virtual_now": today.isoformat(),

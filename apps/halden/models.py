@@ -93,7 +93,9 @@ class Order:
 
 @dataclass
 class CustomerHistory:
-    recent_returns: int = 0          # returns by this customer in the policy's recent window
+    # Returns by this customer in the policy's recent window; None when the world's
+    # answer could not be read (R11 cannot be checked: a person decides).
+    recent_returns: int | None = 0
 
 
 @dataclass
