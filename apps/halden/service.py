@@ -41,9 +41,12 @@ from .policy import POLICIES, PolicyConfig, decide, matches_order
 from .reader import Reader, get_reader, reading_window
 from .state import State
 from .world import (HttpWorld, RetryingWorld, ServiceUnavailable, WorldNotAllowed,
-                    WorldRefused, count_returns, shape_issues, to_order, to_ticket)
+                    WorldRefused, WorldShapeError, count_returns, shape_issues, to_order,
+                    to_ticket)
 
 log = logging.getLogger("halden")
+# What a missing field, a wrong type or a value that does not parse raises.
+DATA_ERRORS = (WorldShapeError, KeyError, TypeError, ValueError, AttributeError, IndexError)
 
 APPROVAL_POLL_MINUTES = 25   # decisions come ~20 virtual minutes after the request
 APPROVED_WORDS = {"approved", "approve", "accepted", "granted", "yes"}
@@ -95,7 +98,15 @@ class Desk:
         if not isinstance(payload, dict):
             raise BadRequest("payload must be an object")
         if kind == "ticket.created":
-            return self.ticket_created(payload, body.get("virtual_now"))
+            try:
+                return self.ticket_created(payload, body.get("virtual_now"))
+            except BadRequest:
+                raise
+            except DATA_ERRORS as e:
+                # Missing or unparseable world data: a person takes the ticket. Other
+                # failures (a world call that broke part-way) stay retryable (503):
+                # the retry resumes and finished calls are not sent again.
+                return self._cannot_handle(payload, e)
         if kind == "approval.decided":
             event_id = payload.get("event_id") or body.get("webhook_id")
             return self.approval_decided({**payload, "event_id": event_id})
@@ -113,6 +124,40 @@ class Desk:
             str(data.get("status") or "settled"), event_id, timestamp)
         return {"status": "handled", "summary": f"refund {refund_id} settled"
                 + ("" if new else " (already recorded)")}
+
+    def _cannot_handle(self, payload: dict, error: Exception) -> dict:
+        """A ticket whose world data is missing or does not parse never crashes the
+        delivery: an internal note says why, a person takes the ticket, and the
+        answer is "handled" ("rejected" only if even that could not be done)."""
+        ticket_id = str(payload.get("ticket_id") or "")
+        why = f"{type(error).__name__}: {str(error)[:300]}"
+        if isinstance(error, WorldShapeError):
+            log.warning("WORLD SHAPE MISMATCH ticket %s: %s", ticket_id, why)
+        else:
+            log.exception("ticket %s could not be handled automatically", ticket_id)
+        if not ticket_id:
+            return {"status": "rejected", "summary": f"no ticket id; nothing done ({why})"}
+        note = (f"Automatic handling stopped: the ticket or order data could not be read "
+                f"({why}). Nothing was refunded or credited by the desk for this message. "
+                "Handed to a person; please handle it by hand.")
+        try:
+            signal, _ = self._execute(ticket_id, "unreadable", None,
+                                      [Action("note", params={"text": note}),
+                                       Action("hand_to_person",
+                                              params={"reason": "unreadable data"})],
+                                      "unreadable")
+            failed = signal[1] if signal else None
+        except Exception as e2:
+            failed = type(e2).__name__
+        if failed:
+            log.warning("ticket %s: could not hand to a person either: %s", ticket_id,
+                        str(failed)[:200])
+            return {"status": "rejected",
+                    "summary": f"data could not be read ({type(error).__name__}) and the "
+                               f"ticket could not be handed to a person; nothing done"}
+        return {"status": "handled",
+                "summary": f"handed to a person: data could not be read "
+                           f"({type(error).__name__}); with_person"}
 
     # ------------------------------------------------------------ tickets
     def ticket_created(self, payload: dict, virtual_now) -> dict:
@@ -399,7 +444,12 @@ class Desk:
         if a.kind == "exchange":
             return "payments_exchange", w.payments_exchange(order_id, a.line_id, p["sku"], key)
         if a.kind == "replacement":
-            return "payments_replacement", w.payments_replacement(order_id, a.line_id, key)
+            try:
+                return "payments_replacement", w.payments_replacement(order_id, a.line_id, key)
+            except WorldRefused as e:   # world 2.0.0 refuses with out_of_stock
+                if "out_of_stock" in str(e).lower():
+                    return "payments_replacement", {"ok": False, "out_of_stock": True}
+                raise
         if a.kind == "label":  # one per returned line
             return "payments_label", w.payments_label(order_id, a.line_id, p["free"], key)
         if a.kind == "request_approval":

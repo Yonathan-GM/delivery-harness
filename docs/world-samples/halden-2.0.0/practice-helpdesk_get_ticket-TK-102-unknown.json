@@ -1,0 +1,13 @@
+{
+  "ok": true,
+  "data": {
+    "status": "error",
+    "replayed": false,
+    "response": {
+      "error": "ticket_unknown"
+    },
+    "tool": "helpdesk_get_ticket"
+  },
+  "error": null,
+  "grade": null
+}

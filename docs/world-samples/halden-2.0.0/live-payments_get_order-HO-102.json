@@ -1,0 +1,35 @@
+{
+  "ok": true,
+  "data": {
+    "status": "ok",
+    "replayed": false,
+    "response": {
+      "order": {
+        "id": "HO-102",
+        "customer": "cust-102",
+        "email": "blake.diaz@example.com",
+        "delivered_on": "2026-11-28",
+        "gift": false,
+        "dispute_open": false,
+        "lines": {
+          "L1": {
+            "line_id": "L1",
+            "sku": "tent-2p",
+            "name": "Two-person tent",
+            "qty": 1,
+            "paid": 42000,
+            "list_price": 42000,
+            "final_sale": false,
+            "parts": [],
+            "refunded": 0,
+            "credited": 0,
+            "remaining": 42000
+          }
+        }
+      }
+    },
+    "tool": "payments_get_order"
+  },
+  "error": null,
+  "grade": null
+}

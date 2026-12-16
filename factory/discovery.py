@@ -237,6 +237,16 @@ def _fold(s: str) -> str:
     return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
 
 
+def _people(view) -> list:
+    """The people `view` lists: "personas" in Sim Hours' view, "people" in the guide."""
+    if not isinstance(view, dict):
+        return []
+    for key in ("personas", "people"):
+        if isinstance(view.get(key), list):
+            return view[key]
+    return []
+
+
 def save_view(client, conversations: Path, run_id: str, order_id: str) -> dict:
     """Discovery for a client we have no builder for: call view and save the brief
     and the people to conversations/<run_id>.jsonl. No questions are asked."""
@@ -245,7 +255,7 @@ def save_view(client, conversations: Path, run_id: str, order_id: str) -> dict:
     try:
         view = client.view()
         view = view if isinstance(view, dict) else {}
-        people = view.get("people") if isinstance(view.get("people"), list) else []
+        people = _people(view)
         row.update(phase=view.get("phase"), brief=view.get("brief"),
                    people=[{k: p.get(k) for k in ("id", "display_name", "role")}
                            for p in people if isinstance(p, dict)])
@@ -259,8 +269,7 @@ def save_view(client, conversations: Path, run_id: str, order_id: str) -> dict:
 
 def persona_ids(view: dict) -> dict[str, str]:
     """rosa/tomas/ivy/sam -> the persona_id `view` lists for them (else the key itself)."""
-    people = view.get("people") if isinstance(view, dict) else None
-    people = people if isinstance(people, list) else []
+    people = _people(view)
     out = {}
     for key in PERSONAS:
         match = None
@@ -308,7 +317,7 @@ class Discovery:
         """view, ask every question, write the mold. Returns a summary for the ledger."""
         try:
             view = self.client.view()
-            people = view.get("people") if isinstance(view, dict) else None
+            people = _people(view)
             self._log({"kind": "view", "phase": (view or {}).get("phase"),
                        "people": [{k: p.get(k) for k in ("id", "display_name", "role")}
                                   for p in (people or []) if isinstance(p, dict)]})

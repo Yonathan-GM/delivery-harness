@@ -155,8 +155,13 @@ def to_ticket(raw: dict, ticket_id: str | None = None) -> Ticket:
             texts.append(str(_first(m, "text", "body", "content", default="")))
             latest_id = _first(m, "id", "message_id", default=latest_id)
     else:
-        texts.append(str(_first(inner, "text", "body", "description", "message", default="")))
+        value = _first(inner, "text", "body", "description", "message", default="")
+        texts.append(value if isinstance(value, str) else "")
         latest_id = _first(inner, "message_id", "latest_message_id")
+    texts = [t for t in texts if isinstance(t, str)]
+    if not any(t.strip() for t in texts):
+        raise WorldShapeError(f"ticket has no readable message text (ticket fields: "
+                              f"{', '.join(sorted(map(str, raw))) or 'none'})")
     email, cid = _customer(inner)
     order_ref = _first(inner, "order_id", "order_number") or _first(raw, "order_id")
     return Ticket(
@@ -171,32 +176,63 @@ def to_ticket(raw: dict, ticket_id: str | None = None) -> Ticket:
     )
 
 
-def is_shipping_line(ln: dict) -> bool:
-    """World 2.0.0 puts shipping on its own order line."""
+class WorldShapeError(ValueError):
+    """The world's answer lacks a field the desk cannot do without (or it does not
+    parse). The message names the fields the answer had, never their values."""
+
+
+def is_shipping_line(ln: dict, line_id: str = "") -> bool:
+    """World 2.0.0 puts shipping on its own order line: the line SHIP."""
     kind = str(_first(ln, "type", "kind", "line_type", default="")).lower()
     sku = str(_first(ln, "sku", default="")).upper()
     name = str(_first(ln, "name", "product", "title", default="")).lower()
-    return (kind == "shipping" or bool(ln.get("is_shipping")) or sku == "SHIPPING"
-            or name.startswith("shipping"))
+    lid = str(line_id or _first(ln, "line_id", "id", default="")).upper()
+    return (kind == "shipping" or bool(ln.get("is_shipping")) or sku in ("SHIP", "SHIPPING")
+            or lid == "SHIP" or name.startswith("shipping"))
+
+
+def _order_lines(raw: dict) -> list[tuple[str, dict]]:
+    """Order lines as (line_id, line): world 2.0.0 gives a dict keyed by line id."""
+    lines = raw.get("lines") if raw.get("lines") is not None else raw.get("items")
+    if isinstance(lines, dict):
+        return [(str(_first(ln, "line_id", "id", default=k)), ln)
+                for k, ln in lines.items() if isinstance(ln, dict)]
+    if isinstance(lines, list):
+        return [(str(_first(ln, "line_id", "id", default=str(i + 1))), ln)
+                for i, ln in enumerate(lines) if isinstance(ln, dict)]
+    raise WorldShapeError(f"order lines are {type(lines).__name__}, not a list or object "
+                          f"(order fields: {', '.join(sorted(map(str, raw))) or 'none'})")
+
+
+def _date(raw: dict, *names: str) -> date:
+    value = _first(raw, *names)
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except (TypeError, ValueError):
+        raise WorldShapeError(f"order has no readable delivery date (looked for "
+                              f"{', '.join(names)}; order fields: "
+                              f"{', '.join(field_names(raw)) or 'none'})") from None
 
 
 def to_order(raw: dict | None) -> Order | None:
     if not raw:
         return None
-    raw = raw.get("order", raw)
+    if isinstance(raw, dict) and isinstance(raw.get("order"), dict):
+        raw = raw["order"]
+    if not isinstance(raw, dict):
+        raise WorldShapeError(f"order is a {type(raw).__name__}, not an object")
     lines = []
     shipping_fee = _cents(raw, "shipping_fee", "shipping")
     shipping_refunded = _cents(raw, "shipping_refunded")
     shipping_line_id = None
-    for i, ln in enumerate(raw.get("lines") or raw.get("items") or []):
+    for line_id, ln in _order_lines(raw):
         paid = _cents(ln, "paid", "price_paid", "price", "amount")
         refunded = _cents(ln, "refunded", "amount_refunded", "already_refunded", default=-1)
         credited = _cents(ln, "credited", "amount_credited", default=0)
         if refunded < 0:  # world 2.0.0 also gives what is left to refund
             remaining = _cents(ln, "remaining", default=-1)
             refunded = paid - remaining - credited if remaining >= 0 else 0
-        line_id = str(_first(ln, "line_id", "id", default=str(i + 1)))
-        if is_shipping_line(ln):
+        if is_shipping_line(ln, line_id):
             shipping_line_id, shipping_fee = line_id, paid
             shipping_refunded = refunded + credited
             continue
@@ -212,13 +248,17 @@ def to_order(raw: dict | None) -> Order | None:
             kit_parts=parts,
             credited_cents=credited,
             sku=str(_first(ln, "sku", default=""))))
-    delivered = str(_first(raw, "delivered_on", "delivery_date", "delivered_at", "delivered"))
+    delivered_on = _date(raw, "delivered_on", "delivery_date", "delivered_at", "delivered")
+    order_id = _first(raw, "order_id", "id", "number")
+    if not order_id:
+        raise WorldShapeError(f"order has no id (order fields: "
+                              f"{', '.join(field_names(raw)) or 'none'})")
     email, cid = _customer(raw)
     return Order(
-        order_id=str(_first(raw, "order_id", "id", "number")),
+        order_id=str(order_id),
         customer_email=email,
         customer_id=cid,
-        delivered_on=date.fromisoformat(delivered[:10]),
+        delivered_on=delivered_on,
         lines=lines,
         gift=bool(_first(raw, "gift", "is_gift", default=False)),
         shipping_fee_cents=shipping_fee,
@@ -235,9 +275,8 @@ def field_names(raw: dict) -> list[str]:
     names = set(raw)
     if isinstance(raw.get("customer"), dict):
         names |= {f"customer.{k}" for k in raw["customer"]}
-    for ln in raw.get("lines") or raw.get("items") or []:
-        if isinstance(ln, dict):
-            names |= {f"lines[].{k}" for k in ln}
+    for _, ln in _order_lines(raw):
+        names |= {f"lines[].{k}" for k in ln}
     return sorted(str(n) for n in names)
 
 
@@ -260,19 +299,22 @@ def count_returns(raw: Any) -> int:
     if isinstance(raw, list):
         return len(raw)
     if isinstance(raw, dict):
-        if "count" in raw:
-            return int(raw["count"])
+        for k in ("count", "returns_count", "total"):
+            if isinstance(raw.get(k), int) and not isinstance(raw.get(k), bool):
+                return raw[k]
         for k in ("returns", "items", "results"):
             if isinstance(raw.get(k), list):
                 return len(raw[k])
     return 0
 
 
-def order_list(raw: Any) -> list[dict]:
+def order_list(raw: Any) -> list:
+    """payments_find_orders: world 2.0.0 answers {"order_ids": [...]} (ids only);
+    older shapes give the orders themselves. Items are order dicts or id strings."""
     if isinstance(raw, list):
         return raw
     if isinstance(raw, dict):
-        for k in ("orders", "results", "items"):
+        for k in ("order_ids", "orders", "results", "items", "ids"):
             if isinstance(raw.get(k), list):
                 return raw[k]
     return []
@@ -403,7 +445,29 @@ class McpClient:
             if "503" in text or "unavailable" in text or "try again" in text:
                 raise ServiceUnavailable(f"{tool}: {text[:200]}")
             raise WorldRefused(f"{tool}: {text[:300]}")
-        return data
+        return unwrap(tool, data)
+
+
+def unwrap(tool: str, data: Any) -> Any:
+    """Sim Hours wraps every tool answer (docs/world-samples/halden-2.0.0):
+    {"ok", "data": {"status", "replayed", "response", "tool"}, "error", "grade"}.
+    Returns the response; data.status "error" (e.g. ticket_unknown,
+    exceeds_remaining) is a refusal. Unwrapped answers pass through unchanged."""
+    if isinstance(data, dict) and "ok" in data and "data" in data:
+        if data.get("ok") is False:
+            text = json.dumps(data.get("error")).lower()
+            if "503" in text or "unavailable" in text or "try again" in text:
+                raise ServiceUnavailable(f"{tool}: {text[:200]}")
+            raise WorldRefused(f"{tool}: {text[:300]}")
+        data = data.get("data")
+    if isinstance(data, dict) and "response" in data and "status" in data:
+        if str(data.get("status")).lower() == "error":
+            text = json.dumps(data.get("response")).lower()
+            if "unavailable" in text or "try again" in text:
+                raise ServiceUnavailable(f"{tool}: {text[:200]}")
+            raise WorldRefused(f"{tool}: {text[:300]}")
+        data = data.get("response")
+    return data
 
 
 
@@ -614,8 +678,17 @@ class HttpWorld:
         except WorldRefused:
             return None  # unknown order number
 
-    def payments_find_orders(self, customer):
-        return order_list(self._call("payments_find_orders", {"customer": customer}))
+    def payments_find_orders(self, customer, limit: int = 10):
+        """The customer's orders; ids (world 2.0.0) are fetched one by one."""
+        out = []
+        for item in order_list(self._call("payments_find_orders", {"customer": customer}))[:limit]:
+            if isinstance(item, dict):
+                out.append(item)
+            elif isinstance(item, (str, int)) and str(item):
+                order = self.payments_get_order(str(item))
+                if order:
+                    out.append(order)
+        return out
 
     def payments_refund(self, order_id, line_id, amount_cents, idempotency_key, reason=""):
         return self._call("payments_refund", {"amount": amount_cents, "reason": reason,

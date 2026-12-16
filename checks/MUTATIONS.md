@@ -141,3 +141,16 @@ Run with `uv run pytest -q tests/test_runs.py`, one bug at a time.
 | 3 | Delivery dedupe on request_id alone | frontdoor/tools.py:189 | `get_delivery(pid, rid)` -> lookup by `request_id` only | CAUGHT: `test_two_runs_same_order_id_and_request_ids_are_independent` |
 | 4 | Restart restores products of every run | factory/orders.py:478 | run filter -> `if False:` | CAUGHT: `test_restart_restores_open_runs_and_the_latest_only` |
 | 5 | order_status answers from the oldest run with that order_id | frontdoor/store.py:154 | `ORDER BY created_at DESC` -> `ORDER BY created_at` | CAUGHT: `test_two_runs_same_order_id_and_request_ids_are_independent`, `test_order_status_goes_to_the_latest_run`, `test_an_older_store_is_migrated`, `test_restart_restores_open_runs_and_the_latest_only` |
+
+## 2026-12-16 - Real halden-trail 2.0.0 answers (envelope, line dict, ids) and unreadable data
+
+Run with `uv run pytest -q tests/test_world_samples.py`, one bug at a time.
+
+| # | Bug planted | Where | Change | Caught by |
+|---|---|---|---|---|
+| 1 | Sim Hours envelope not unwrapped (the run's crash: no delivered_on at top level) | apps/halden/world.py:448 | `return unwrap(tool, data)` -> `return data` | CAUGHT: `test_real_tk102_is_decided_end_to_end`, `test_customer_found_by_id_when_the_ticket_names_no_order`, `test_rejected_only_when_not_even_the_hand_off_works`, `test_replacement_refused_out_of_stock_means_out_of_stock` |
+| 2 | Order lines keyed by line id are not read | apps/halden/world.py:197 | dict branch disabled | CAUGHT: `test_order_from_the_real_answer`, `test_the_ship_line_is_shipping`, `test_missing_delivery_date_is_a_shape_error_naming_fields_not_values`, `test_real_tk102_is_decided_end_to_end`, `test_customer_found_by_id_when_the_ticket_names_no_order`, `test_replacement_refused_out_of_stock_means_out_of_stock` |
+| 3 | Unreadable data crashes the delivery (503) again | apps/halden/service.py:105 | `except DATA_ERRORS` -> catches nothing | CAUGHT: `test_unreadable_order_goes_to_a_person_never_a_crash` (5 cases), `test_unreadable_ticket_answer_goes_to_a_person`, `test_rejected_only_when_not_even_the_hand_off_works` |
+| 4 | A refused hand-off still answers "handled" | apps/halden/service.py:149 | `failed = signal[1] if signal else None` -> `failed = None` | CAUGHT: `test_rejected_only_when_not_even_the_hand_off_works` |
+| 5 | find_orders ids not fetched (customer lookup finds nothing) | apps/halden/world.py:688 | `self.payments_get_order(...)` -> `None` | CAUGHT: `test_customer_found_by_id_when_the_ticket_names_no_order` |
+| 6 | The line SHIP is not recognised as shipping | apps/halden/world.py:191 | `lid == "SHIP"` removed | SURVIVED at first: the test's SHIP line also had sku `ship`. Test changed to identify it by line id only; replanted: CAUGHT `test_the_ship_line_is_shipping` |

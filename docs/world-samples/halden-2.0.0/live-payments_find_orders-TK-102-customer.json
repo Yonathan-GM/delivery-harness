@@ -1,0 +1,15 @@
+{
+  "ok": true,
+  "data": {
+    "status": "ok",
+    "replayed": false,
+    "response": {
+      "order_ids": [
+        "HO-102"
+      ]
+    },
+    "tool": "payments_find_orders"
+  },
+  "error": null,
+  "grade": null
+}

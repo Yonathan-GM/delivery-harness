@@ -177,3 +177,11 @@ def test_factory_discover_writes_records_and_skips_synthetic_worlds(tmp_path):
     synthetic = {**order, "world": {"mcp_url": "mcp://contract-check", "factory_token": "ft"}}
     assert asyncio.run(f.discover(synthetic, "p"))[0] == "skipped" and world.calls == []
     assert "mold/" in RECORD_PATHS and "conversations/" in RECORD_PATHS
+
+
+def test_people_are_read_from_personas_too():
+    from factory.discovery import persona_ids
+    view = {"personas": [{"id": "rosa-mendes", "display_name": "Rosa Mendes"},
+                         {"id": "p-tomas", "display_name": "Tomás Ruiz"}]}
+    ids = persona_ids(view)
+    assert ids["rosa"] == "rosa-mendes" and ids["tomas"] == "p-tomas"

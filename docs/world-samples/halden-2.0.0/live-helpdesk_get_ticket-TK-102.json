@@ -1,0 +1,27 @@
+{
+  "ok": true,
+  "data": {
+    "status": "ok",
+    "replayed": false,
+    "response": {
+      "merged_into": "",
+      "notes": 0,
+      "replies": 0,
+      "text": "Returning the two-person tent from order HO-102. Never used, still in its bag. Please refund.",
+      "ticket": {
+        "id": "TK-102",
+        "customer": "cust-102",
+        "email": "blake.diaz@example.com",
+        "order_id": "HO-102",
+        "channel": "email",
+        "text": "Returning the two-person tent from order HO-102. Never used, still in its bag. Please refund.",
+        "status": "open",
+        "created_at": "2026-12-14T08:40:00-05:00"
+      },
+      "ticket_id": "TK-102"
+    },
+    "tool": "helpdesk_get_ticket"
+  },
+  "error": null,
+  "grade": null
+}
