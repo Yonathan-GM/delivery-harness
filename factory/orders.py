@@ -8,6 +8,13 @@ change:      record the change's virtual time in the product's shared state
              for health, switch, report_change_live, then retire the old
              version once its in-flight requests are done.
 
+A client we have no builder for (anything but Halden) gets the generic stub
+product (apps/stub, same process/router/blue-green machinery): discovery is
+view only, 1.0.0 is released with notes "stub product: no builder for this
+client", and a change order deploys the next version beside it, switches and
+reports it live. The stub answers every deliver "handled" and never calls the
+world.
+
 Each stage writes a ledger row; each release a RELEASES.md row. Deployments
 (with world tokens) are kept in the front door's store so recover() can start
 the live versions again after a restart. Tokens are never logged.
@@ -26,8 +33,8 @@ from apps.halden.world import ArgAdapter, world_url_ok
 from frontdoor.config import settings
 
 from . import REPO
-from .deployer import Deployer
-from .discovery import Discovery
+from .deployer import STUB_POLICY, Deployer
+from .discovery import Discovery, save_view
 from .gate import Gate, commit_sha
 from .mcp import factory_world, release_record
 from .records import Records
@@ -47,6 +54,9 @@ class OrderFailed(Exception):
 def is_halden(order: dict) -> bool:
     text = f"{order.get('client_name', '')} {order.get('request_text', '')}".lower()
     return "halden" in text
+
+
+STUB_NOTES = "stub product: no builder for this client"
 
 
 def map_change(text: str) -> str | None:
@@ -150,10 +160,18 @@ class Factory:
     def run_dir(self, order: dict) -> Path:
         return self.workdir / str(order.get("run_id") or order["order_id"])
 
+    def is_halden_product(self, order: dict, product_id: str) -> bool:
+        """A change order follows the product's live version; a new one its client."""
+        live = next((d for d in self.store.deployments(product_id) if d["live"]), None)
+        if order.get("kind") == "change" and live:
+            return live["policy_version"] != STUB_POLICY
+        return is_halden(order)
+
     async def snapshot_world_tools(self, order: dict, product_id: str) -> list[str] | None:
         """Start of every run: the world's tools/list (factory token) saved to
-        work/<run_id>/world-tools.json, with every mismatch against the argument
-        names in apps/halden/world.py (TOOL_ARGS) logged. None if not called."""
+        work/<run_id>/world-tools.json. For Halden every mismatch against OPS in
+        apps/halden/world.py is logged; other clients' tools are saved without a
+        check. None if not called."""
         world = order.get("world") or {}
         if not world_url_ok(world.get("mcp_url")):
             return None
@@ -165,13 +183,17 @@ class Factory:
             self._stage(order, product_id, "world_tools", t0, "failed", note=type(e).__name__)
             return None
         # The factory token sees factory tools; the app token sees the live services.
-        issues = [i for i in ArgAdapter(tools).check() if "not in the world's tools/list" not in i]
+        halden = self.is_halden_product(order, product_id)
+        issues = ([i for i in ArgAdapter(tools).check() if "not in the world's tools/list" not in i]
+                  if halden else [])
         path = self.run_dir(order) / "world-tools.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"mcp_url": world["mcp_url"], "token": "factory",
+                                    "checked_against": "halden" if halden else None,
                                     "tools": tools, "mismatches": issues}, indent=2) + "\n")
         self._stage(order, product_id, "world_tools", t0, "saved",
-                    note=f"{len(tools)} tools; {len(issues)} argument mismatches")
+                    note=f"{len(tools)} tools; " + (f"{len(issues)} argument mismatches"
+                                                    if halden else "not checked (not Halden)"))
         return issues
 
     async def handle(self, order: dict, product_id: str) -> None:
@@ -193,9 +215,9 @@ class Factory:
         world = order.get("world") or {}
         t0 = time.monotonic()
         if not is_halden(order):
-            self._stage(order, product_id, "analyse", t0, "failed",
-                        note="no builder for this client yet")
-            raise OrderFailed("no builder for this client yet")
+            self._stage(order, product_id, "analyse", t0, "stub", note=STUB_NOTES)
+            await self._stub_new_product(order, product_id)
+            return
         if not world.get("mcp_url"):
             raise OrderFailed("order has no world.mcp_url")
 
@@ -232,18 +254,115 @@ class Factory:
         release = release_record(product_id, version, commit, self.repo_url,
                                  f"Halden Trail refund desk {version}, returns policy {policy}; "
                                  f"gate: checks passed")
-        t0 = time.monotonic()
-        if world_url_ok(world["mcp_url"]):
-            client = self.world_client(world["mcp_url"], world.get("factory_token", ""))
-            await asyncio.to_thread(client.mark_build_complete, oid, release)
-            self._stage(order, product_id, "mark_build_complete", t0, "ok", commit)
-        else:  # e.g. the contract check's synthetic mcp_url
-            self._stage(order, product_id, "mark_build_complete", t0, "skipped", commit,
-                        note="world mcp_url is not https://")
+        await self._mark_build_complete(order, product_id, world, release, commit)
         self.records.release(product=product_id, version=version, policy=policy, commit=commit,
                              virtual_now=order.get("virtual_now"), run_id=order.get("run_id"),
                              order_id=oid, kind="new_product")
         self._set(oid, "live", "live", note=f"{version} live", release=release)
+
+    # ------------------------------------------------------------ stub product
+    async def _mark_build_complete(self, order, product_id, world, release, commit) -> None:
+        t0 = time.monotonic()
+        if world_url_ok(world.get("mcp_url")):
+            client = self.world_client(world["mcp_url"], world.get("factory_token", ""))
+            await asyncio.to_thread(client.mark_build_complete, order["order_id"], release)
+            self._stage(order, product_id, "mark_build_complete", t0, "ok", commit)
+        else:  # e.g. the contract check's synthetic mcp_url
+            self._stage(order, product_id, "mark_build_complete", t0, "skipped", commit,
+                        note="world mcp_url is not https://")
+
+    async def _report_change_live(self, order, product_id, world, version, commit) -> None:
+        t0 = time.monotonic()
+        if world_url_ok(world.get("mcp_url")):
+            client = self.world_client(world["mcp_url"], world.get("factory_token", ""))
+            await asyncio.to_thread(client.report_change_live, order["order_id"], version, commit)
+            self._stage(order, product_id, "report_change_live", t0, "ok", commit)
+        else:
+            self._stage(order, product_id, "report_change_live", t0, "skipped", commit,
+                        note="world mcp_url is not https://")
+
+    async def _stub_discover(self, order: dict, product_id: str) -> None:
+        world = order.get("world") or {}
+        t0 = time.monotonic()
+        if not world_url_ok(world.get("mcp_url")):
+            self._stage(order, product_id, "discover", t0, "skipped",
+                        note="world mcp_url is not https://")
+            return
+        run_id = str(order.get("run_id") or order["order_id"])
+        row = await asyncio.to_thread(
+            save_view, self.world_client(world["mcp_url"], world.get("factory_token", "")),
+            self.records.root / "conversations" / f"{run_id}.jsonl", run_id, order["order_id"])
+        failed = "outcome" in row
+        self._stage(order, product_id, "discover", t0, "failed" if failed else "done",
+                    note=row["outcome"] if failed else
+                    f"view saved ({len(row.get('people') or [])} people); no questions (stub)")
+
+    async def _stub_new_product(self, order: dict, product_id: str) -> None:
+        oid = order["order_id"]
+        world = order.get("world") or {}
+        self._set(oid, "discovering", "discover")
+        await self._stub_discover(order, product_id)
+
+        self._set(oid, "testing", "gate")
+        commit = await self._run_gate(order, product_id)
+
+        self._set(oid, "deploying", "deploy")
+        t0 = time.monotonic()
+        version = "1.0.0"
+        run = await asyncio.to_thread(self.deployer.start, product_id, version, STUB_POLICY,
+                                      "", "")
+        self.store.save_deployment(product_id, version, policy_version=STUB_POLICY,
+                                   mcp_url=world.get("mcp_url"), app_token=None,
+                                   factory_token=world.get("factory_token"), order_id=oid,
+                                   base_url=run.url)
+        self.router.switch(product_id, version)
+        self.store.set_live(product_id, version)
+        self._stage(order, product_id, "deploy", t0, "live", commit,
+                    note=f"{version} stub pid {run.proc.pid}")
+
+        release = release_record(product_id, version, commit, self.repo_url, STUB_NOTES)
+        await self._mark_build_complete(order, product_id, world, release, commit)
+        self.records.release(product=product_id, version=version, policy=STUB_POLICY,
+                             commit=commit, virtual_now=order.get("virtual_now"),
+                             run_id=order.get("run_id"), order_id=oid, kind="new_product")
+        self._set(oid, "live", "live", note=f"{version} live (stub)", release=release)
+
+    async def _stub_change(self, order: dict, product_id: str, live: dict,
+                           deployments: list[dict]) -> None:
+        oid = order["order_id"]
+        world = {"mcp_url": live["mcp_url"], "factory_token": live["factory_token"],
+                 **{k: v for k, v in (order.get("world") or {}).items() if v}}
+        self._set(oid, "testing", "gate")
+        commit = await self._run_gate(order, product_id)
+
+        self._set(oid, "deploying", "deploy")
+        t0 = time.monotonic()
+        version = next_version([d["version"] for d in deployments])
+        run = await asyncio.to_thread(self.deployer.start, product_id, version, STUB_POLICY,
+                                      "", "")
+        self.store.save_deployment(product_id, version, policy_version=STUB_POLICY,
+                                   mcp_url=world.get("mcp_url"), app_token=None,
+                                   factory_token=world.get("factory_token"), order_id=oid,
+                                   base_url=run.url)
+        old = self.router.switch(product_id, version)
+        self.store.set_live(product_id, version)
+        self._stage(order, product_id, "switch", t0, "live", commit,
+                    note=f"{old} -> {version} (stub)")
+
+        await self._report_change_live(order, product_id, world, version, commit)
+        self.records.release(product=product_id, version=version, policy=STUB_POLICY,
+                             commit=commit, virtual_now=order.get("virtual_now"),
+                             run_id=order.get("run_id"), order_id=oid, kind="change")
+        self._set(oid, "live", "live", note=f"{version} live (was {old}; stub)",
+                  release=release_record(product_id, version, commit, self.repo_url,
+                                         f"{STUB_NOTES}; change applied as {version}"))
+        if old and old != version:
+            t0 = time.monotonic()
+            left = await asyncio.to_thread(self.deployer.retire, product_id, old,
+                                           self.drain_timeout)
+            self.store.remove_deployment(product_id, old)
+            self._stage(order, product_id, "retire", t0, "stopped", commit,
+                        note=f"{old} stopped; in flight at stop: {left}")
 
     # ------------------------------------------------------------ change
     async def _change(self, order: dict, product_id: str) -> None:
@@ -252,6 +371,9 @@ class Factory:
         live = next((d for d in deployments if d["live"]), None)
         if not live:
             raise OrderFailed(f"no live version of {product_id}")
+        if live["policy_version"] == STUB_POLICY:
+            await self._stub_change(order, product_id, live, deployments)
+            return
         policy = map_change(order.get("request_text", ""))
         if not policy:
             raise OrderFailed("change order not understood (no policy mapping)")
@@ -296,14 +418,7 @@ class Factory:
         self._stage(order, product_id, "switch", t0, "live", commit,
                     note=f"{old} -> {version} (policy {policy})")
 
-        t0 = time.monotonic()
-        if world_url_ok(world["mcp_url"]):
-            client = self.world_client(world["mcp_url"], world.get("factory_token", ""))
-            await asyncio.to_thread(client.report_change_live, oid, version, commit)
-            self._stage(order, product_id, "report_change_live", t0, "ok", commit)
-        else:
-            self._stage(order, product_id, "report_change_live", t0, "skipped", commit,
-                        note="world mcp_url is not https://")
+        await self._report_change_live(order, product_id, world, version, commit)
         self.records.release(product=product_id, version=version, policy=policy, commit=commit,
                              virtual_now=effective_at, run_id=order.get("run_id"),
                              order_id=oid, kind="change")

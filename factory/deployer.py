@@ -1,6 +1,7 @@
 """Runs each product version as its own process and registers it with the router.
 
-start():  python -m apps.halden on a free local port with the version's env,
+start():  python -m apps.halden (or apps.stub, for a client we have no builder for:
+          policy_version "stub") on a free local port with the version's env,
           wait for GET /health, add it to the router (not live yet).
 retire(): after traffic has moved, wait until the router has no request in
           flight to that version, then stop the process and forget it.
@@ -30,6 +31,13 @@ PASS_THROUGH = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SYSTEMROOT", "VIRTU
                 "PYTHONPATH", "READER", "DELIVER_DEADLINE", "SIMHOURS_MODEL_OPENAI_BASE_URL",
                 "SIMHOURS_MODEL_API_KEY", "HARNESS_ALLOW_HTTP_WORLD")
 PASS_THROUGH_PREFIXES = ("READER_",)     # the whole reader chain config (READER_CHAIN, ...)
+
+
+STUB_POLICY = "stub"   # deployments with this policy_version run the generic stub product
+
+
+def app_module(policy_version: str) -> str:
+    return "apps.stub" if policy_version == STUB_POLICY else "apps.halden"
 
 
 def free_port() -> int:
@@ -77,7 +85,10 @@ class Deployer:
         env = {k: v for k, v in os.environ.items()
                if k in PASS_THROUGH or k.startswith(PASS_THROUGH_PREFIXES)}
         env.update(extra_env or {})
-        env.update({"PORT": str(port), "HALDEN_VERSION": version,
+        module = app_module(policy_version)
+        if module == "apps.stub":   # the stub never calls a world: no URL, no token
+            mcp_url, app_token = "", ""
+        env.update({"PORT": str(port), "APP_VERSION": version, "HALDEN_VERSION": version,
                     "HALDEN_POLICY_VERSION": policy_version,
                     "HALDEN_STATE_DB": self.state_db(product_id),
                     "HALDEN_WORLD_MCP_URL": mcp_url or "", "HALDEN_WORLD_TOKEN": app_token or "",
@@ -85,7 +96,7 @@ class Deployer:
         log_path = self.workdir / "logs" / f"{product_id}-{version}.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
         log_file = open(log_path, "a")
-        proc = subprocess.Popen([sys.executable, "-m", "apps.halden"], cwd=self.repo, env=env,
+        proc = subprocess.Popen([sys.executable, "-m", module], cwd=self.repo, env=env,
                                 stdout=log_file, stderr=subprocess.STDOUT)
         url = f"http://127.0.0.1:{port}"
         run = Running(product_id, version, policy_version, port, url, proc, log_path,

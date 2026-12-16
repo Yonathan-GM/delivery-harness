@@ -232,6 +232,7 @@ def test_factory_saves_world_tools_and_mismatches(tmp_path):
     f = Factory(Store(str(tmp_path / "fd.db")), Router(), workdir=tmp_path,
                 records=Records(tmp_path / "records"), world_client=ToolsClient)
     order = {"order_id": "o1", "run_id": "run-1", "kind": "new_product",
+             "client_name": "Halden Trail",
              "world": {"mcp_url": "https://simhours.example/api/mcp/runs/run-1",
                        "factory_token": "ft"}}
     issues = asyncio.run(f.snapshot_world_tools(order, "p"))
@@ -240,6 +241,21 @@ def test_factory_saves_world_tools_and_mismatches(tmp_path):
     assert saved["mismatches"] == issues
     assert any("payments_refund_line: world requires currency" in i for i in issues)
     assert "ft" not in json.dumps(saved)  # no token written
+
+
+def test_other_clients_tools_are_saved_without_a_halden_check(tmp_path, caplog):
+    f = Factory(Store(str(tmp_path / "fd.db")), Router(), workdir=tmp_path,
+                records=Records(tmp_path / "records"), world_client=ToolsClient)
+    order = {"order_id": "o2", "run_id": "run-2", "kind": "new_product",
+             "client_name": "Contract Check Co", "request_text": "A small app.",
+             "world": {"mcp_url": "https://simhours.example/api/mcp/runs/run-2",
+                       "factory_token": "ft"}}
+    with caplog.at_level(logging.WARNING):
+        issues = asyncio.run(f.snapshot_world_tools(order, "p2"))
+    saved = json.loads((tmp_path / "run-2" / "world-tools.json").read_text())
+    assert issues == [] and saved["mismatches"] == [] and saved["checked_against"] is None
+    assert len(saved["tools"]) == len(fake_tools_list()) - 1     # still saved in full
+    assert "MISMATCH" not in caplog.text
 
 
 def test_factory_does_not_call_a_synthetic_world(tmp_path):

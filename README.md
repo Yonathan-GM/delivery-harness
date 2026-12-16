@@ -42,11 +42,11 @@ as `on_accept` (awaited inside `submit_order`, before it answers).
 
 | File | What it does |
 |---|---|
-| `orders.py` | new_product: discovering (hook, skipped for Halden) -> building (no codegen yet) -> testing (gate) -> deploying (1.0.0, policy v1) -> switch -> `mark_build_complete` -> live. change: record the change's virtual time, gate, start `1.<n>.0` beside the old version, health, switch, `report_change_live`, then retire the old one. `recover()` restarts live versions after a front door restart. |
-| `deployer.py` | `python -m apps.halden` per version on a free port, with only the env it needs (no front-door secret, no `.env`), state file `<workdir>/products/<product>/state.sqlite3` shared by all versions. Waits for `/health`, registers with the router; retires a version only once the router counts no request in flight on it. |
+| `orders.py` | new_product: discovering (hook, skipped for Halden) -> building (no codegen yet) -> testing (gate) -> deploying (1.0.0, policy v1) -> switch -> `mark_build_complete` -> live. change: record the change's virtual time, gate, start `1.<n>.0` beside the old version, health, switch, `report_change_live`, then retire the old one. `recover()` restarts live versions after a front door restart. Any client but Halden gets the generic stub product (`apps/stub/`): discovery = `view` only (brief and people saved to `conversations/<run_id>.jsonl`), gate, 1.0.0 live, `mark_build_complete` with notes "stub product: no builder for this client"; a change order starts the next version beside it, switches, `report_change_live`, retires the old one. |
+| `deployer.py` | `python -m apps.halden` (or `apps.stub` for policy `stub`, given no world URL or token) per version on a free port, with only the env it needs (no front-door secret, no `.env`), state file `<workdir>/products/<product>/state.sqlite3` shared by all versions. Waits for `/health`, registers with the router; retires a version only once the router counts no request in flight on it. |
 | `gate.py` | Fails on uncommitted changes (except the factory's own records: `RELEASES.md`, `ledger/`, `deliveries/`, `conversations/`), then runs `pytest -q checks`. `HARNESS_ALLOW_DIRTY=1` is for tests only. |
 | `records.py` | `ledger/ledger.jsonl` (every stage run: product, stage, harness, model, tokens, cost, seconds, outcome, commit) and `RELEASES.md`. No model is used yet, so model/tokens/cost are null. |
-| `mcp.py` | `tools/list`, `view`, `ask_person`, `mark_build_complete`, `report_change_live` with the factory token, on the same `McpClient` the app uses. At the start of every run the factory saves the world's `tools/list` to `work/<run_id>/world-tools.json` with every argument mismatch. `release_record()` is the one place the release shape lives: `product_id` always set, `version`, `commit_sha` (7-64 hex), `repo_url` only if https, `notes`; never `webhook_url`/`endpoints` (relay). `report_change_live` sends the change order's `order_id`, `version`, `commit_sha`. |
+| `mcp.py` | `tools/list`, `view`, `ask_person`, `mark_build_complete`, `report_change_live` with the factory token, on the same `McpClient` the app uses. At the start of every run the factory saves the world's `tools/list` to `work/<run_id>/world-tools.json`; for Halden with every argument mismatch against `OPS`, for other clients unchecked (`checked_against: null`). `release_record()` is the one place the release shape lives: `product_id` always set, `version`, `commit_sha` (7-64 hex), `repo_url` only if https, `notes`; never `webhook_url`/`endpoints` (relay). `report_change_live` sends the change order's `order_id`, `version`, `commit_sha`. |
 | `discovery.py` | Halden discovery: `view`, then `ask_person` rosa, tomas, ivy and sam (ids from `view`) 25 specific questions covering every rule area (well under 60; stops on `phase_closed`). Every Q&A goes to `conversations/<run_id>.jsonl`; `mold/halden.yaml` lists each policy constant with its value and status: `confirmed` (an answer states it), `default` (with the reason it is what it is) or `disagreement` (an answer states another value: flagged in the mold, the log and the ledger note, never applied silently; policy stays plain code). Answers are data: code reads only numbers and channel names out of them. |
 
 **When a change applies.** `submit_order` for a change records `(virtual_now, policy)` in the product's
@@ -61,6 +61,13 @@ product is started again and routed to.
 Additions to `frontdoor/` for this step: the router counts in-flight forwards and can remove a stopped
 version; the store has a `deployments` table; `Tools`/`create_app` accept an optional `on_accept` hook;
 `__main__` wires the factory and restart recovery. Existing behaviour is unchanged.
+
+## Stub product (`apps/stub/`)
+
+For clients we have no builder for (e.g. factory-contract-check). `POST /deliver` answers every
+delivery, `schedule.*` jobs included, `{"status": "handled", "summary": "stub product <version>:
+<kind> received; no action taken"}`; `GET /health`. It has no world client: it never moves money or
+calls a world service, and reads nothing from the payload but the kind.
 
 ## Halden Trail refund desk (`apps/halden/`)
 

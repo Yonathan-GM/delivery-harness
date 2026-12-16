@@ -118,3 +118,14 @@ Run with `uv run pytest -q tests/test_halden_world_ops.py`, one bug at a time.
 |---|---|---|---|---|
 | 1 | Credit attempted with no customer id (guard removed) | apps/halden/policy.py:180 | `return _credit_needs_customer(decision, order, policy)` -> `return decision` | CAUGHT: `test_credit_without_a_customer_id_goes_to_a_person`, `test_gift_credit_above_the_limit_without_customer_id_asks_no_approval` |
 | 2 | Credits held for approval (R10) are not checked, so an approval is asked for a credit that cannot be sent | apps/halden/policy.py:187 | `decision.actions + decision.held` -> `decision.actions` | CAUGHT: `test_gift_credit_above_the_limit_without_customer_id_asks_no_approval` |
+
+## 2026-12-16 - Stub product for clients with no builder
+
+Run with `uv run pytest -q tests/test_stub_product.py tests/test_world_fit.py`, one bug at a time.
+
+| # | Bug planted | Where | Change | Caught by |
+|---|---|---|---|---|
+| 1 | Stub release never calls mark_build_complete (the run would wait) | factory/orders.py:323 | `await self._mark_build_complete(...)` removed | CAUGHT: `test_stub_product_new_deliveries_and_change` |
+| 2 | Stub change order not reported live | factory/orders.py:325 | `await self._report_change_live(...)` removed | CAUGHT: `test_stub_product_new_deliveries_and_change` |
+| 3 | Stub deployments run the Halden desk | factory/deployer.py:40 | `app_module` always `"apps.halden"` | CAUGHT: `test_stub_product_new_deliveries_and_change` (1.0.0 never healthy: no world URL) |
+| 4 | Halden world-schema check run for every client | factory/orders.py:188 | `if halden else []` -> `if True else []` | CAUGHT: `test_other_clients_tools_are_saved_without_a_halden_check` |

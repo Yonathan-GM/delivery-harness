@@ -237,6 +237,26 @@ def _fold(s: str) -> str:
     return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
 
 
+def save_view(client, conversations: Path, run_id: str, order_id: str) -> dict:
+    """Discovery for a client we have no builder for: call view and save the brief
+    and the people to conversations/<run_id>.jsonl. No questions are asked."""
+    row = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+           "run_id": run_id, "order_id": order_id, "kind": "view"}
+    try:
+        view = client.view()
+        view = view if isinstance(view, dict) else {}
+        people = view.get("people") if isinstance(view.get("people"), list) else []
+        row.update(phase=view.get("phase"), brief=view.get("brief"),
+                   people=[{k: p.get(k) for k in ("id", "display_name", "role")}
+                           for p in people if isinstance(p, dict)])
+    except Exception as e:
+        row["outcome"] = f"error: {type(e).__name__}: {str(e)[:200]}"
+    conversations.parent.mkdir(parents=True, exist_ok=True)
+    with open(conversations, "a") as f:
+        f.write(json.dumps(row) + "\n")
+    return row
+
+
 def persona_ids(view: dict) -> dict[str, str]:
     """rosa/tomas/ivy/sam -> the persona_id `view` lists for them (else the key itself)."""
     people = view.get("people") if isinstance(view, dict) else None
