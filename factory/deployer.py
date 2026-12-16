@@ -79,20 +79,28 @@ class Deployer:
         path.parent.mkdir(parents=True, exist_ok=True)
         return str(path)
 
-    def start(self, product_id: str, version: str, policy_version: str,
-              mcp_url: str, app_token: str, extra_env: dict | None = None) -> Running:
-        port = free_port()
+    def child_env(self, product_id: str, version: str, policy_version: str, mcp_url: str,
+                  app_token: str, port: int, extra_env: dict | None = None) -> dict:
+        """The env of one app version: only what it needs. READER and the model keys
+        (READER_*, SIMHOURS_MODEL_*) reach every version; the front-door secret does not."""
         env = {k: v for k, v in os.environ.items()
                if k in PASS_THROUGH or k.startswith(PASS_THROUGH_PREFIXES)}
         env.update(extra_env or {})
-        module = app_module(policy_version)
-        if module == "apps.stub":   # the stub never calls a world: no URL, no token
+        if app_module(policy_version) == "apps.stub":   # never calls a world
             mcp_url, app_token = "", ""
         env.update({"PORT": str(port), "APP_VERSION": version, "HALDEN_VERSION": version,
                     "HALDEN_POLICY_VERSION": policy_version,
                     "HALDEN_STATE_DB": self.state_db(product_id),
                     "HALDEN_WORLD_MCP_URL": mcp_url or "", "HALDEN_WORLD_TOKEN": app_token or "",
                     "HALDEN_NO_DOTENV": "1", "PYTHONUNBUFFERED": "1"})
+        return env
+
+    def start(self, product_id: str, version: str, policy_version: str,
+              mcp_url: str, app_token: str, extra_env: dict | None = None) -> Running:
+        port = free_port()
+        module = app_module(policy_version)
+        env = self.child_env(product_id, version, policy_version, mcp_url, app_token, port,
+                             extra_env)
         log_path = self.workdir / "logs" / f"{product_id}-{version}.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
         log_file = open(log_path, "a")

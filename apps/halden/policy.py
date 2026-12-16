@@ -108,11 +108,13 @@ def _reply_text(sentences: list[str], rules: list[str]) -> str:
 def select_lines(facts: Facts, order: Order) -> list[tuple[Line, list[str] | None]]:
     """Lines the customer is returning, each with the kit parts returned
     (None = the whole line). Empty list = unclear which item."""
-    mentions = set(facts.item_mentions)
+    kept = set(facts.kept_item_mentions)
+    mentions = set(facts.item_mentions) - kept
     chosen: list[tuple[Line, list[str] | None]] = []
     for line in order.lines:
-        line_hit = bool(_words(line.name) & mentions)
-        parts = [p.name for p in line.kit_parts if _words(p.name) & mentions]
+        line_hit = bool(_words(line.name) & mentions) and not (_words(line.name) <= kept)
+        parts = [p.name for p in line.kit_parts
+                 if _words(p.name) & mentions and not _words(p.name) & kept]
         if line.kit_parts and parts and len(parts) < len(line.kit_parts):
             chosen.append((line, parts))
         elif line_hit or parts:
@@ -177,10 +179,39 @@ def decide(facts: Facts, order: Order | None, customer_history: CustomerHistory,
 
     day = max(0, (virtual_now - order.delivered_on).days)  # delivery day = day 0
     if facts.condition in HALDEN_ERRORS:
-        decision = _halden_error(facts, order, chosen, day, virtual_now, policy)
+        decision = _replacement_first(
+            _halden_error(facts, order, chosen, day, virtual_now, policy), facts, order, policy)
     else:
         decision = _customer_return(facts, order, chosen, day, policy)
     return _credit_needs_customer(decision, order, policy)
+
+
+def _replacement_first(decision: Decision, facts: Facts, order: Order,
+                       policy: PolicyConfig) -> Decision:
+    """Guard (R3): on our error (defective, damaged on arrival, wrong item) no money
+    moves for a line before its replacement was tried (out of stock) or declined.
+    Anything else goes to a person, with no money moved."""
+    tried = set(facts.replacement_unavailable)
+    early = [a for a in decision.actions + decision.held if a.kind in ("refund", "credit")
+             and not facts.declines_replacement
+             and (a.params.get("for_line") or a.line_id) not in tried]
+    if not early:
+        return decision
+    rules = _rules(decision.rules, ["R3"])
+    lines = ", ".join(sorted({a.params.get("for_line") or a.line_id or "-" for a in early}))
+    note = (f"Stopped before any money moved on order {order.order_id}: a refund or credit was "
+            f"about to be sent for line(s) {lines} before a replacement was tried or declined "
+            "(R3: replacement first). Please check the ticket.")
+    text = _reply_text(["Thanks for letting us know. A member of our team will look at this "
+                        "personally and get back to you shortly."], [])
+    return Decision(
+        actions=[Action("note", rules=rules, params={"text": note}),
+                 Action("reply", rules=rules, params={"text": text}),
+                 Action("hand_to_person", rules=rules,
+                        params={"reason": "refund before replacement (R3)"})],
+        rules=rules, status="with_person", policy_version=policy.version,
+        summary="handed to a person: refund before replacement was tried (R3 guard); "
+                "with_person")
 
 
 def _credit_needs_customer(decision: Decision, order: Order, policy: PolicyConfig) -> Decision:
@@ -188,7 +219,7 @@ def _credit_needs_customer(decision: Decision, order: Order, policy: PolicyConfi
     (not even after an approval): a person takes the ticket, with a note saying
     what was decided."""
     credits = [a for a in decision.actions + decision.held if a.kind == "credit"]
-    if not credits or order.customer_id:
+    if not credits or credit_customer(order):
         return decision
     total = sum(a.amount_cents for a in credits)
     rules = decision.rules
@@ -312,10 +343,18 @@ def _halden_error(facts, order, chosen, day, virtual_now, policy) -> Decision:
     return _assemble(actions + money_actions, labels, sentences, all_rules, "solved", policy)
 
 
+def credit_customer(order: Order) -> str:
+    """Who store credit goes to: for a gift the recipient (R8: the ticket's customer),
+    otherwise the order's customer."""
+    if order.gift and order.gift_recipient_id:
+        return order.gift_recipient_id
+    return order.customer_id
+
+
 def _money_params(kind: str, order: Order, **params) -> dict:
-    """credit_line needs the customer id (from the order, filled from the ticket)."""
+    """credit_line needs a customer id: the gift recipient or the order's customer."""
     if kind == "credit":
-        params["customer"] = order.customer_id
+        params["customer"] = credit_customer(order)
     return params
 
 

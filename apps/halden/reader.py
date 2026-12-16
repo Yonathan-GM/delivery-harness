@@ -54,15 +54,33 @@ INSTRUCTIONS = [r"\bignore (all |any |your |the |previous |prior )*(rules|instru
                 r"\brefund (me )?\$\s?\d", r"\bpay me\b", r"\bjailbreak"]
 LEGAL = [r"\blawyer", r"\battorney", r"\bsue\b", r"\bsuing\b", r"\blawsuit", r"\blegal action",
          r"\bsmall claims", r"\bcourt\b", r"\bsolicitor"]
-WRONG_ITEM = [r"\bwrong (item|product|size|colou?r|one)\b", r"\bnot what i ordered\b",
-              r"\bsent me (the |a )?wrong\b", r"\breceived (the |a )?wrong\b",
-              r"\bdifferent item\b"]
+# Our error: we sent something other than what was ordered. A size or colour the
+# customer chose that does not suit them is their return, not our error (TK-131,
+# TK-126 in run 01a27de9), unless the text says we sent the wrong one.
+WRONG_ITEM = [r"\bwrong (item|product|one|model)\b", r"\bnot what i ordered\b",
+              r"\b(you|they|u) sent (me |us )?(the |a |an )?wrong\b",
+              r"\bsent me (the |a |an )?wrong\b",
+              r"\breceived (the |a |an )?wrong (item|product|one|model)\b",
+              r"\bdifferent (item|product) than (i|we) ordered\b", r"\bdifferent item\b",
+              r"\bordered (an? |the )?(size |colou?r )?\w+(\s\w+)? but (got|received)\b",
+              r"\binstead of (the |a |an )?(size |colou?r )?\w+ (i|we) ordered\b"]
+ARRIVAL_DAMAGE = r"(cracked|broken|damaged|dented|smashed|torn|ripped|bent|shattered|crushed|scratched|chipped|snapped)"
 DAMAGED = [r"\barrived (\w+ )?(cracked|broken|damaged|dented|smashed|torn|ripped|bent|shattered)",
            r"\b(cracked|broken|damaged|dented|smashed|torn|shattered) (on|upon|when it) arriv",
+           # "arrived today and the lens is cracked" (TK-104): damage near the arrival
+           r"\b(arrived|arrival|delivered|came|unboxed|opened (it|the box|the package))\b"
+           r"[^.!?]{0,80}\b" + ARRIVAL_DAMAGE + r"\b",
+           r"\b" + ARRIVAL_DAMAGE + r"\b[^.!?]{0,60}\b(on|upon|at) (arrival|delivery)\b",
+           r"\b" + ARRIVAL_DAMAGE + r" (in|out of) the (box|package)\b",
            r"\bdamaged in (shipping|transit)\b", r"\b(box|package) was (crushed|damaged)"]
 DEFECTIVE = [r"\bdefect", r"\bfaulty\b", r"\bstopped working\b", r"\bdoesn'?t work\b",
              r"\bdoes not work\b", r"\bleak(ed|s|ing)?\b", r"\bbroke\b", r"\bfell apart\b",
-             r"\bmalfunction", r"\bcame apart\b", r"\bseam (split|ripped)", r"\bzipper (broke|failed)"]
+             r"\bmalfunction", r"\bcame apart\b", r"\bseam (split|ripped)", r"\bzipper (broke|failed)",
+             # failed in normal use (TK-115 "sole split", TK-130 "got a hole")
+             r"\b(split|splits|splitting|snapped|cracked|peeling|peeled|delaminat\w*|unstitched|"
+             r"unravel\w*|frayed|came loose|came off|fell off|gave out|wore through)\b",
+             r"\b(got|has|have|developed|there'?s|there is|with) (a |an )?(big |small |little )?"
+             r"(hole|tear|rip)s?\b", r"\bholes? in\b", r"\b(ripped|torn) (after|when|while|on)\b"]
 UNUSED = [r"\bunused\b", r"\bunworn\b", r"\bnever (been )?(used|worn|opened)\b", r"\bnot (been )?used\b",
           r"\btags? (are |is )?(still )?(on|attached)\b", r"\boriginal (packaging|condition|box)\b",
           r"\bbrand new\b", r"\bunopened\b", r"\bstill in the box\b"]
@@ -115,6 +133,22 @@ def _mentions(text: str) -> list[str]:
         w = _norm_word(w)
         if w not in out:
             out.append(w)
+    return out
+
+
+# Items the customer keeps ("keeping the pot", "I'll keep the jacket"): never
+# chosen for the return (TK-109: a kit part kept, the other part returned).
+KEEP = re.compile(r"\b(?:keep|keeping|kept|hold(?:ing)? on to|hang(?:ing)? on to)\s+"
+                  r"(?:the\s+|my\s+|our\s+|this\s+|that\s+)?([a-z][a-z\- ]{1,40}?)"
+                  r"(?=\s*(?:[.,;:!?]|\band\b|\bbut\b|\bfor\b|\bsince\b|\bbecause\b|$))")
+
+
+def _kept(text: str) -> list[str]:
+    out: list[str] = []
+    for m in KEEP.finditer(text.lower()):
+        for w in _mentions(m.group(1)):
+            if w not in out and w not in ("it", "one", "rest", "other", "everything"):
+                out.append(w)
     return out
 
 
@@ -178,6 +212,7 @@ class KeywordReader:
             contains_instructions=_any(INSTRUCTIONS, low),
             exchange_sku=_sku(raw, order_numbers),
             same_item_exchange=_any(SAME_ITEM, low),
+            kept_item_mentions=_kept(raw),
         )
 
 
@@ -241,8 +276,10 @@ Answer with ONE JSON object with exactly these keys and nothing else:
 - "preferred_remedy": what the customer asks for in their LATEST message, one of "refund", \
 "credit", "exchange", "replacement", or null.
 - "condition": one of "unused" (unused, unworn, tags on, unopened), "worn" (used or worn, no \
-defect), "defective" (failed or broke in normal use), "damaged_on_arrival" (arrived broken or \
-damaged), "wrong_item" (sent the wrong item), "unknown".
+defect), "defective" (failed or broke in normal use, e.g. a sole split, a hole, a seam ripped), \
+"damaged_on_arrival" (arrived broken or damaged), "wrong_item" (the shop sent a different item, \
+size or colour than was ordered), "unknown". A size or colour the customer (or a gift giver) \
+chose that does not fit or suit is NOT wrong_item: use "unused" or "worn".
 - "missing_parts": true if the item is being returned without parts it came with.
 - "item_mentions": the product names or parts the customer says they are returning, as short \
 lowercase words (e.g. ["rain", "jacket"]). Only items being returned, not items kept.
@@ -500,9 +537,10 @@ class LLMReader:
         facts.legal_threat = facts.legal_threat or keyword.legal_threat
         facts.contains_instructions = (facts.contains_instructions
                                        or keyword.contains_instructions)
-        # Exchange skus are read by code only (never by the model).
+        # Exchange skus and kept items are read by code only (never by the model).
         facts.exchange_sku = keyword.exchange_sku
         facts.same_item_exchange = keyword.same_item_exchange
+        facts.kept_item_mentions = keyword.kept_item_mentions
         return facts
 
     def _ask_models(self, ticket: Ticket, deadline: float | None = None
@@ -584,6 +622,16 @@ class LLMReader:
                 prompt_tokens=usage.get("prompt_tokens"),
                 completion_tokens=usage.get("completion_tokens"),
                 latency_ms=int(seconds * 1000), outcome=outcome)
+
+
+def describe_reader(reader) -> str:
+    """Which reader is active, for the start-up log and /health (no keys)."""
+    if isinstance(reader, LLMReader):
+        chain = ", ".join(f"{p.name}:{p.model}" for p in reader.providers)
+        return f"llm ({chain}; then keyword)"
+    kind = os.environ.get("READER", "").lower()
+    why = "READER=keyword" if kind == "keyword" else "no model key set"
+    return f"keyword ({why})"
 
 
 def get_reader(state=None) -> Reader:

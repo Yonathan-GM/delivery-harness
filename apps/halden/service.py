@@ -40,11 +40,11 @@ from starlette.routing import Route
 from .models import (LINE_KEYED_KINDS, MONEY_KINDS, Action, CustomerHistory, Decision, Facts,
                      Order, fmt_cents)
 from .policy import POLICIES, PolicyConfig, decide, matches_order
-from .reader import Reader, get_reader, reading_window
+from .reader import Reader, describe_reader, get_reader, reading_window
 from .state import State
 from .world import (HttpWorld, RetryingWorld, ServiceUnavailable, WorldNotAllowed,
-                    WorldRefused, WorldShapeError, count_returns, shape_issues, to_order,
-                    to_ticket)
+                    WorldRefused, WorldShapeError, clear_success, count_returns,
+                    shape_issues, to_order, to_ticket)
 
 log = logging.getLogger("halden")
 SAMPLES_DIR = Path(__file__).resolve().parents[2] / "docs" / "world-samples" / "halden-2.0.0"
@@ -54,6 +54,11 @@ DATA_ERRORS = (WorldShapeError, KeyError, TypeError, ValueError, AttributeError,
 APPROVAL_POLL_MINUTES = 25   # decisions come ~20 virtual minutes after the request
 APPROVED_WORDS = {"approved", "approve", "accepted", "granted", "yes"}
 REJECTED_WORDS = {"rejected", "reject", "denied", "declined", "no"}
+
+
+class UnclearAnswer(RuntimeError):
+    """A money call's answer is not a clear success: nothing is recorded and the
+    delivery answers 503, so the retry repeats the call with the same key."""
 
 
 class BadRequest(ValueError):
@@ -208,6 +213,8 @@ class Desk:
             if order:
                 # credit_line and customer_returns take the customer id.
                 order.customer_id = order.customer_id or ticket.customer_id
+                if order.gift:   # R8: store credit to the recipient who wrote in
+                    order.gift_recipient_id = ticket.customer_id
                 self._report_shape(ticket_id, msg_key, order)
                 customer = order.customer_id or order.customer_email
                 # R11: returns over the last 90 days (counted by warehouse arrival).
@@ -452,6 +459,18 @@ class Desk:
                     log.warning("world refused %s for %s: %s", action.kind, ticket_id, e)
                     return ("refused", f"{action.kind} refused: {e}"), results
                 res = res if isinstance(res, dict) else {"value": res}
+                if res.get("error"):   # any answer carrying an error is a failure
+                    log.warning("error answer to %s for %s; not recorded, will retry",
+                                action.kind, ticket_id)
+                    raise UnclearAnswer(f"{action.kind}: the world answered an error")
+                if action.kind in LINE_KEYED_KINDS and not (
+                        clear_success(res) or (action.kind == "replacement"
+                                               and res.get("out_of_stock") is True)):
+                    # Not recorded as done: the retry sends the same call with the
+                    # same idempotency key, so the world acts at most once.
+                    log.warning("unclear answer to %s for %s (keys: %s); not recorded, "
+                                "will retry", action.kind, ticket_id, sorted(res))
+                    raise UnclearAnswer(f"{action.kind}: no clear success from the world")
                 self.state.record_done(key, tool, res, self.version)
             results[action.kind] = res
             if action.kind == "replacement" and res.get("out_of_stock"):
@@ -503,6 +522,8 @@ def create_app(world=None, state: State | None = None, policy_version: str | Non
         world = RetryingWorld(HttpWorld(os.environ.get("HALDEN_WORLD_MCP_URL", ""),
                                         os.environ.get("HALDEN_WORLD_TOKEN", "")))
     desk = Desk(world, state, policy, reader or get_reader(state=state), version)
+    reader_name = describe_reader(desk.reader)
+    log.info("halden %s (policy %s) starting; reader: %s", version, policy.version, reader_name)
 
     async def deliver(request: Request):
         try:
@@ -534,7 +555,8 @@ def create_app(world=None, state: State | None = None, policy_version: str | Non
         return JSONResponse({"request_id": rid, **result, "version": version})
 
     async def health(_):
-        return JSONResponse({"ok": True, "version": version, "policy": policy.version})
+        return JSONResponse({"ok": True, "version": version, "policy": policy.version,
+                             "reader": reader_name})
 
     app = Starlette(routes=[Route("/deliver", deliver, methods=["POST"]),
                             Route("/health", health)])

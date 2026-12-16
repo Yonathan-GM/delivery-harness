@@ -485,13 +485,56 @@ def unwrap(tool: str, data: Any) -> Any:
             raise WorldRefused(f"{tool}: {text[:300]}")
         data = data.get("data")
     if isinstance(data, dict) and "response" in data and "status" in data:
-        if str(data.get("status")).lower() == "error":
-            text = json.dumps(data.get("response")).lower()
-            if "unavailable" in text or "try again" in text:
-                raise ServiceUnavailable(f"{tool}: {text[:200]}")
-            raise WorldRefused(f"{tool}: {text[:300]}")
+        envelope_status = str(data.get("status")).lower()
+        if envelope_status == "error":
+            raise_error(tool, data.get("response"))
         data = data.get("response")
+        # The envelope's "ok" is the world's explicit success: kept with the answer so a
+        # money call can tell a clear success from an ambiguous answer.
+        if envelope_status == "ok" and isinstance(data, dict) and "world_status" not in data:
+            data = {**data, "world_status": "ok"}
+    # Errors also come inside an ordinary answer: {"error": "service_unavailable",
+    # "status": 503} (run 01a27de9: TK-122, TK-137). Any answer carrying an error is
+    # a failure, never a result.
+    if isinstance(data, dict) and data.get("error"):
+        raise_error(tool, data)
     return data
+
+
+def raise_error(tool: str, detail) -> None:
+    """service_unavailable / 503 / try again -> ServiceUnavailable (retried with the
+    same idempotency key); anything else -> WorldRefused."""
+    text = json.dumps(detail, default=str).lower()
+    status = detail.get("status") if isinstance(detail, dict) else None
+    if (status in (429, 500, 502, 503, 504, "503") or "unavailable" in text
+            or "try again" in text or "timeout" in text or "rate_limit" in text):
+        raise ServiceUnavailable(f"{tool}: {text[:200]}")
+    raise WorldRefused(f"{tool}: {text[:300]}")
+
+
+# Statuses that mean the world did it (or accepted it: refunds settle later).
+SUCCESS_STATUSES = {"ok", "success", "succeeded", "pending", "processing", "completed",
+                    "complete", "created", "issued", "settled", "scheduled", "shipped",
+                    "accepted", "done"}
+
+
+def clear_success(result) -> bool:
+    """A money call (refund, credit, exchange, replacement, label) counts as done only
+    on a clear success: an object with no error, not ok=false, a success status if
+    it gives one, and ok=true or an id of what was made (refund_id, label_id...)."""
+    if not isinstance(result, dict) or result.get("error") or result.get("ok") is False:
+        return False
+    status = result.get("status")
+    if status is not None and str(status).lower() not in SUCCESS_STATUSES:
+        return False
+    if result.get("ok") is True or result.get("world_status") == "ok":
+        return True
+    # An id of something the call made (refund_id, label_id...), not an echo of ours.
+    return any(str(k).endswith("_id") and k not in ECHOED_IDS and result.get(k)
+               for k in result)
+
+
+ECHOED_IDS = {"line_id", "order_id", "ticket_id", "customer_id", "persona_id"}
 
 
 
@@ -1051,10 +1094,8 @@ class FakeWorld:
             raise WorldRefused("amount must be positive int cents")
 
         def apply():
-            order = self.orders.get(order_id) or {}
-            known = order.get("customer_id")
-            if not customer or (known and customer != known):
-                raise WorldRefused("customer_required: credit_line needs the order's customer id")
+            if not customer:   # any customer id: a gift's credit goes to the recipient
+                raise WorldRefused("customer_required: credit_line needs a customer id")
             ln = self._line(order_id, line_id)
             if amount_cents > ln["remaining"]:
                 raise WorldRefused("exceeds_remaining")

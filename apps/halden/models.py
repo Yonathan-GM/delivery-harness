@@ -32,6 +32,8 @@ class Facts:
     # a sku the customer names, or "the same one" meaning the same sku again.
     exchange_sku: str | None = None
     same_item_exchange: bool = False
+    # Words for items the customer says they keep (code-read): never returned.
+    kept_item_mentions: list[str] = field(default_factory=list)
     # Set by the service, not the reader: lines the world reported out of stock.
     replacement_unavailable: list[str] = field(default_factory=list)
 
@@ -74,6 +76,9 @@ class Order:
     shipping_refunded_cents: int = 0
     open_dispute: bool = False
     shipping_line_id: str | None = None   # world 2.0.0: shipping is its own order line
+    # R8: a gift's store credit goes to the recipient, the ticket's customer (set by
+    # the service), not the buyer on the order.
+    gift_recipient_id: str = ""
     # The field names (never values) the world's order had, for WORLD SHAPE MISMATCH logs.
     world_fields: list[str] = field(default_factory=list)
 

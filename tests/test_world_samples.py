@@ -43,7 +43,8 @@ def envelope(tool, response, status="ok"):
 
 # ---- parsing the real answers ------------------------------------------------------------
 def test_unwrap_returns_the_response_and_refuses_errors():
-    assert unwrap("payments_find_orders", FIND) == {"order_ids": ["HO-102"]}
+    assert unwrap("payments_find_orders", FIND) == {"order_ids": ["HO-102"],
+                                                    "world_status": "ok"}
     with pytest.raises(WorldRefused, match="ticket_unknown"):
         unwrap("helpdesk_get_ticket", UNKNOWN)
     assert unwrap("x", {"plain": 1}) == {"plain": 1}            # unwrapped answers pass
