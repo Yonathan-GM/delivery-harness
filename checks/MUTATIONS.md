@@ -167,3 +167,24 @@ Run with `uv run pytest -q tests/test_discovery.py tests/test_halden_world_ops.p
 | 4 | view's response not saved | factory/discovery.py:358 | `self._save_view(view)` -> `pass` | CAUGHT: `test_no_parsable_people_falls_back_to_brief_ids_and_logs_view_keys`, `test_factory_saves_view_each_run_and_the_gate_ignores_samples` |
 | 5 | Credential-like fields kept in view.json | factory/discovery.py:246 | `scrub` keeps every field | CAUGHT: `test_no_parsable_people_falls_back_to_brief_ids_and_logs_view_keys` |
 | 6 | view's key names not logged on fallback | factory/discovery.py:368 | `view_keys=keys` -> `view_keys=[]` | CAUGHT: `test_no_parsable_people_falls_back_to_brief_ids_and_logs_view_keys` |
+
+## 2026-12-16 - Run 01a27de9 fixes: in-band errors, reader, R3 guard, gift credit, discovery
+
+Run with `uv run pytest -q -x <test>`, one bug at a time; the file was restored after each.
+
+| # | Bug planted | Where | Change | Caught by |
+|---|---|---|---|---|
+| 1 | In-band `{"error": ...}` answers not detected | apps/halden/world.py:499 | the `data.get("error")` check -> `pass` | CAUGHT: `test_in_band_503_is_service_unavailable_and_other_errors_are_refusals` |
+| 2 | Money action recorded as done without a clear success | apps/halden/service.py:466 | clear-success check -> `if False` | CAUGHT: `test_a_refund_without_a_clear_success_is_never_recorded_as_done` |
+| 3 | An error answer stored as done (TK-137) | apps/halden/service.py:462 | `if res.get("error")` -> `if False` | CAUGHT: `test_an_error_answer_is_never_stored_as_done` |
+| 4 | R3 guard skipped (refund before replacement) | apps/halden/policy.py:198 | `_replacement_first` returns the decision unchanged | CAUGHT: `test_guard_stops_a_halden_error_refund_before_replacement` |
+| 5 | "arrived ... lens is cracked" not read as damaged on arrival (TK-104) | apps/halden/reader.py:72 | arrival-damage pattern removed | SURVIVED with `test_tk104_damaged_on_arrival_is_replaced_never_refunded`: "cracked" is also a defect word, so the outcome (replacement) is the same. Replanted against the condition test: CAUGHT `test_keyword_conditions_from_run_2` |
+| 6 | Kept kit part returned (TK-109) | apps/halden/policy.py:112 | kept words removed from mentions only | SURVIVED: the kit-part filter excludes kept words too. Replanted with both exclusions removed: CAUGHT `test_tk109_kit_part_kept_is_excluded` |
+| 7 | Gift credit to the buyer (TK-107) | apps/halden/service.py:217 | `order.gift_recipient_id = ...` -> `pass` | CAUGHT: `test_tk107_gift_credit_goes_to_the_recipient_who_wrote_in` |
+| 8 | "wrong size" read as wrong_item (TK-131, TK-126) | apps/halden/reader.py:60 | `size` added back to WRONG_ITEM | CAUGHT: `test_keyword_conditions_from_run_2` |
+| 9 | view's suggested_questions ignored | factory/discovery.py:429 | loop over `{}` | CAUGHT: `test_suggested_first_then_rules_and_under_50` |
+| 10 | A deflection naming a person not followed | factory/discovery.py:438 | `other = None` | CAUGHT: `test_a_deflection_naming_someone_is_followed_to_them` |
+| 11 | No rule follow-up after an unnamed deflection | factory/discovery.py:441 | `elif q.followup` -> `elif False` | CAUGHT: `test_a_deflection_without_a_name_gets_the_rule_followup` |
+| 12 | R11-count answer not read into the mold | factory/discovery.py:550 | `"reading": "unclear"` | CAUGHT: `test_mold_records_the_two_open_questions_clearly` |
+| 13 | Deployer drops READER_* model keys | factory/deployer.py:87 | prefix pass-through removed | CAUGHT: `test_deployer_passes_reader_and_model_keys_but_not_front_door_secrets` |
+| 14 | Active reader not logged at app start | apps/halden/service.py:526 | `log.info(... reader ...)` -> `pass` | CAUGHT: `test_app_start_logs_the_active_reader_without_keys` |

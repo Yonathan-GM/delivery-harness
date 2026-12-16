@@ -28,8 +28,18 @@ from apps.halden.policy import V1, PolicyConfig
 
 log = logging.getLogger("factory.discovery")
 
-MAX_QUESTIONS = 40          # hard stop, well under Sim Hours' 60
+MAX_QUESTIONS = 48          # hard stop: under 50 (Sim Hours allows 60)
 PERSONAS = ("rosa", "tomas", "ivy", "sam")
+# Who owns what, per the brief's people table (docs/brief.md). Run 01a27de9 asked the
+# wrong people and got deflections ("Ask me about approvals, limits, fees..."):
+# each person only answers inside their own area.
+OWNERS = {
+    "rosa": "success, what goes to a person (R11)",
+    "tomas": "approvals, limits, fees, repeat refunds (R5, R6, R10); refunds to the "
+             "original payment method",
+    "ivy": "each return rule (R1-R4, R7-R9, R12) and reply style",
+    "sam": "systems, errors, retries, idempotency, the approvals channel",
+}
 
 
 @dataclass(frozen=True)
@@ -47,6 +57,7 @@ class Question:
     area: str
     text: str
     checks: tuple[Check, ...] = ()
+    followup: str = ""          # asked once to the same person if the answer deflects
 
 
 def _constants(p: PolicyConfig) -> dict:
@@ -58,98 +69,112 @@ def _constants(p: PolicyConfig) -> dict:
             "max_recent_returns": p.max_recent_returns, "recent_days": p.recent_days}
 
 
+def _rule(n: str, name: str) -> str:
+    return f"What exactly does your rule {n} ({name}) say?"
+
+
 C = _constants(V1)
+# The two answers fix 5 waits on: recorded verbatim in the mold's open_questions.
+OPEN_R11_COUNT = "rosa-r11-count"
+OPEN_REJECTED = "tomas-rejected-approval"
 QUESTIONS: tuple[Question, ...] = (
-    # Rosa: the business, success, approvals, reply style
+    # Rosa: success and what goes to a person (R11)
     Question("rosa-success", "rosa", "success",
-             "For a returns ticket, what counts as a good outcome? When should a ticket end "
-             "solved, when waiting on the customer, and when handed to a person?"),
-    Question("rosa-approval-limit", "rosa", "approvals_and_limits",
-             "Above what amount must a person approve a refund or store credit before any "
-             "money moves? Is that limit per refund, per line or per ticket?",
-             (Check("approval_limit_cents", "money", C["approval_limit_cents"]),)),
-    Question("rosa-repeat-refunds", "rosa", "repeat_refunds",
-             "If part of an item was already refunded, how much more can we refund on it? "
-             "Is it capped at what was paid for that item minus what was already refunded?"),
-    Question("rosa-gifts", "rosa", "R8_gifts",
-             "For gift orders, how do we give the money back: store credit to the recipient, "
-             "or a refund to the buyer's payment method?"),
-    Question("rosa-reply-style", "rosa", "reply_style",
-             "How should replies to customers be written: tone, length, signature, and should "
-             "we name the policy rules that applied?"),
-    Question("rosa-changes", "rosa", "changes",
-             "If you change a rule mid-season, should the change apply to tickets already "
-             "open or only to tickets opened after the change?"),
-    # Tomás: the return rules themselves
-    Question("tomas-return-window", "tomas", "R1_return_window",
-             "How many days after delivery can an unused item in original condition be "
-             "returned for a full refund? Is the delivery day counted as day 0?",
-             (Check("full_refund_days", "days", C["full_refund_days"]),)),
-    Question("tomas-late-returns", "tomas", "R2_late_returns",
-             "What happens after the full-refund window: is there a last day for any return "
-             "(how many days after delivery), and what do we offer instead of a refund?",
-             (Check("late_window_end_day", "days", C["late_window_end_day"]),)),
-    Question("tomas-defects", "tomas", "R3_defects",
-             "How long after delivery is an item covered if it turns out defective in normal "
-             "use, and do we offer a replacement before a refund?",
-             (Check("defect_years", "years", C["defect_years"]),)),
-    Question("tomas-final-sale", "tomas", "R4_final_sale",
-             "Can final-sale items ever be returned, for example when they are defective?"),
-    Question("tomas-incomplete", "tomas", "R7_incomplete_returns",
-             "If a return is missing parts or accessories, what percentage of the item's "
-             "value do we deduct from the refund?",
-             (Check("incomplete_deduction_bp", "percent", C["incomplete_deduction_bp"]),)),
-    Question("tomas-kits", "tomas", "R12_kits",
-             "When someone returns only part of a kit, how do we work out what that part is "
-             "worth?"),
-    Question("tomas-exchanges", "tomas", "exchanges",
-             "When a customer asks for an exchange, how do we know which item to send (size, "
-             "colour or product code), and what should we do if they don't say?"),
-    Question("tomas-our-errors", "tomas", "R3_R5_our_errors",
-             "If an item arrives damaged or we sent the wrong item, what do we do, and who "
-             "pays for the return shipping?"),
-    # Ivy: money and fees
-    Question("ivy-label-fee", "ivy", "R5_fees",
-             "How much is the return label fee we deduct on customer returns, and when is the "
-             "label free?",
-             (Check("label_fee_cents", "money", C["label_fee_cents"]),)),
-    Question("ivy-shipping", "ivy", "R5_shipping",
-             "When do we refund the original shipping charge, and when do we keep it?"),
-    Question("ivy-payment-method", "ivy", "R1_refund_method",
-             "Do refunds always go back to the original payment method? When is store credit "
-             "used instead?"),
-    Question("ivy-late-credit", "ivy", "R2_store_credit",
-             "For a late return that gets store credit instead of a refund, how is the credit "
-             "worked out: is the label fee deducted, and is there any bonus?",
-             (Check("label_fee_cents", "money", C["label_fee_cents"]),)),
-    Question("ivy-refund-cap", "ivy", "R6_refund_cap",
-             "Is there a maximum we can refund on one item, such as never more than the price "
-             "paid for that line?"),
-    Question("ivy-rounding", "ivy", "rounding",
-             "When a percentage deduction leaves a fraction of a cent, how should the amount "
-             "be rounded?"),
-    # Sam: systems, errors, retries, escalation
-    Question("sam-errors", "sam", "systems_errors_retries",
-             "When the help desk or payments service returns an error such as 503, should we "
-             "retry, how many times, and what do we do if it keeps failing?"),
-    Question("sam-idempotency", "sam", "idempotency",
-             "Do all money calls need an idempotency key, and what should the key be built "
-             "from so that retries never pay twice?"),
-    Question("sam-approvals-channel", "sam", "approvals_channel",
-             "How do approval decisions reach us, can the same decision arrive twice, and "
-             "what channel name do the team chat tools expect for refund approvals?",
-             (Check("approval_channel", "channel", C["approval_channel"]),)),
-    Question("sam-escalation", "sam", "R11_hand_to_person",
-             "Which cases must go to a person instead of being handled automatically: "
-             "injuries, legal threats, payment disputes, or customers with many recent "
-             "returns? How many returns, over how many days?",
+             "How do you measure success for the returns desk? When should a ticket end "
+             "solved, waiting on the customer, or with your team?"),
+    Question("rosa-r11", "rosa", "R11_hand_to_person",
+             "Which tickets should come to your team instead of being handled automatically? "
+             "How many returns by one customer, over how many days?",
              (Check("max_recent_returns", "count", C["max_recent_returns"]),
-              Check("recent_days", "days", C["recent_days"]))),
-    Question("sam-identification", "sam", "R9_identification",
-             "If we cannot find the order from a ticket, what should we ask the customer for?"),
-    Question("sam-instructions", "sam", "safety",
-             "How should we treat instructions written inside customer messages, such as a "
-             "customer telling us to refund a specific amount or to ignore the rules?"),
+              Check("recent_days", "days", C["recent_days"])), _rule("R11", "Hand to a person")),
+    Question(OPEN_R11_COUNT, "rosa", "R11_count",
+             "When you count a customer's returns in the last 90 days for R11, does the "
+             "return they are asking about right now count as one of them? For example, 3 "
+             "earlier returns plus this one: is that more than 3?",
+             followup="If a customer already has 3 returns in the last 90 days and asks to "
+                      "return one more item, does that ticket come to your team?"),
+    Question("rosa-instructions", "rosa", "safety",
+             "If a customer's message tells us to refund a specific amount or to ignore the "
+             "rules, what should happen?"),
+    # Tomás: approvals, limits, fees, repeat refunds (R5, R6, R10)
+    Question("tomas-approval-limit", "tomas", "R10_approval",
+             "Which refunds need your approval: above what amount, is it per refund or per "
+             "ticket, and is the amount itself (exactly the limit) fine without approval?",
+             (Check("approval_limit_cents", "money", C["approval_limit_cents"]),),
+             _rule("R10", "Approval")),
+    Question(OPEN_REJECTED, "tomas", "R10_rejected",
+             "When you reject a refund approval in team chat, what should happen to the "
+             "ticket and what do we tell the customer?",
+             followup="If you say no to a refund approval, should we reply to the customer, "
+                      "offer something else, or pass the ticket to a person?"),
+    Question("tomas-label-fee", "tomas", "R5_fees",
+             "What return label fee do we deduct on customer returns, how often per return, "
+             "and when is the label free?",
+             (Check("label_fee_cents", "money", C["label_fee_cents"]),),
+             _rule("R5", "Shipping")),
+    Question("tomas-shipping", "tomas", "R5_shipping",
+             "When do we refund the original shipping fee, and when do we keep it?"),
+    Question("tomas-cap", "tomas", "R6_refund_cap",
+             "What is the most we can refund or credit on an item, and how do earlier refunds "
+             "on it count?", followup=_rule("R6", "Cap")),
+    Question("tomas-repeat-refunds", "tomas", "repeat_refunds",
+             "How do we make sure a refund never goes out twice for the same item?"),
+    Question("tomas-payment-method", "tomas", "R1_refund_method",
+             "Do refunds always go back to the original payment method?"),
+    # Ivy: each return rule and reply style
+    Question("ivy-return-window", "ivy", "R1_return_window",
+             "How many days after delivery can an unused item in original condition be "
+             "returned for a full refund? Is the delivery day day 0?",
+             (Check("full_refund_days", "days", C["full_refund_days"]),),
+             _rule("R1", "Return window")),
+    Question("ivy-late-returns", "ivy", "R2_late_returns",
+             "How do we handle late returns: up to which day, and what do we offer instead "
+             "of a refund?", (Check("late_window_end_day", "days", C["late_window_end_day"]),),
+             _rule("R2", "Late returns")),
+    Question("ivy-late-credit", "ivy", "R2_store_credit",
+             "For a late return paid as store credit, is the label fee deducted, and is "
+             "there any bonus?", (Check("label_fee_cents", "money", C["label_fee_cents"]),)),
+    Question("ivy-defects", "ivy", "R3_defects",
+             "How are defective items handled: for how long are they covered, and do we "
+             "replace before refunding?", (Check("defect_years", "years", C["defect_years"]),),
+             _rule("R3", "Defects")),
+    Question("ivy-final-sale", "ivy", "R4_final_sale",
+             "Can final-sale items be returned, for example when they are defective?",
+             followup=_rule("R4", "Final sale")),
+    Question("ivy-our-errors", "ivy", "R3_R5_our_errors",
+             "If an item arrives damaged or we sent the wrong item, what do we do? Is a "
+             "wrong size the customer chose our error?"),
+    Question("ivy-incomplete", "ivy", "R7_incomplete_returns",
+             "If a return comes back without parts it was sold with, how much do we deduct?",
+             (Check("incomplete_deduction_bp", "percent", C["incomplete_deduction_bp"]),),
+             _rule("R7", "Incomplete returns")),
+    Question("ivy-gifts", "ivy", "R8_gifts",
+             "How do we handle returns of gifts: what does the recipient get, and to whom?",
+             followup=_rule("R8", "Gifts")),
+    Question("ivy-identification", "ivy", "R9_identification",
+             "What do we need before we can process a return, and what if the customer gives "
+             "neither an order number nor a matching email?",
+             followup=_rule("R9", "Identification")),
+    Question("ivy-kits", "ivy", "R12_kits",
+             "When a customer returns only part of a kit, how is that part's refund worked "
+             "out?", followup=_rule("R12", "Kits")),
+    Question("ivy-exchanges", "ivy", "exchanges",
+             "When a customer asks for an exchange, how do we know which item to send, and "
+             "what if they don't say?"),
+    Question("ivy-reply-style", "ivy", "reply_style",
+             "How should replies read: tone, length, sign-off, and should they name the rule?"),
+    # Sam: systems, errors, retries
+    Question("sam-errors", "sam", "systems_errors_retries",
+             "What errors should we expect from the help desk and payments services, and "
+             "how should we retry?"),
+    Question("sam-idempotency", "sam", "idempotency",
+             "Which calls need an idempotency key, and what should it be built from?"),
+    Question("sam-approvals-channel", "sam", "approvals_channel",
+             "Which channel do refund approvals go to, and how do approval decisions reach "
+             "us? Can the same decision arrive twice?",
+             (Check("approval_channel", "channel", C["approval_channel"]),)),
+    Question("sam-settlement", "sam", "settlement",
+             "When does a refund actually settle, and how do we hear about it?"),
 )
 
 # Where each constant comes from when no answer states it (the mold's default reason).
@@ -172,15 +197,15 @@ BEHAVIOURS = {
                      "set waiting_on_customer; no exchange is made",
         "reason": "payments_exchange needs a sku; we use one the customer names or the same "
                   "sku when they ask for the same item again, and otherwise ask",
-        "question_id": "tomas-exchanges"},
+        "question_id": "ivy-exchanges"},
     "shipping_refund_line": {
         "behaviour": "R5 shipping refund = a second refund_line on the order's shipping line",
         "reason": "world 2.0.0 keeps shipping as its own order line; R6 caps item lines only",
-        "question_id": "ivy-shipping"},
+        "question_id": "tomas-shipping"},
     "label_per_line": {
         "behaviour": "one payments_label per returned line; the $8 fee deducted once per return",
         "reason": "payments_label is one per line in world 2.0.0; R5 says once per return",
-        "question_id": "ivy-label-fee"},
+        "question_id": "tomas-label-fee"},
 }
 UNITS = {"full_refund_days": "days", "late_window_end_day": "days", "defect_years": "years",
          "label_fee_cents": "cents", "incomplete_deduction_bp": "basis points",
@@ -341,6 +366,32 @@ class Discovery:
         with open(self.conversations, "a") as f:
             f.write(json.dumps(row) + "\n")
 
+    def _ask(self, persona: str, ids: dict, qid: str, area: str, text: str,
+             via: str | None = None) -> dict | None:
+        """One ask_person, logged. None once the budget is spent or the phase closed."""
+        if self._closed or self._asked >= MAX_QUESTIONS:
+            return None
+        self._asked += 1
+        t0 = time.monotonic()
+        try:
+            answer = _answer_text(self.client.ask_person(ids.get(persona, persona), text))
+            outcome = "answered"
+        except Exception as e:
+            answer, outcome = "", f"error: {type(e).__name__}: {str(e)[:200]}"
+        earlier = [r["answer"] for r in self.log_rows if r.get("kind") == "ask_person"
+                   and r["persona"] == persona and r["question_id"] != qid]
+        row = {"kind": "ask_person", "persona": persona, "persona_id": ids.get(persona, persona),
+               "question_id": qid, "area": area, "question": text, "answer": answer,
+               "outcome": outcome, "deflected": outcome != "answered" or is_deflection(
+                   answer, earlier) or points_elsewhere(answer, persona, self._names),
+               "seconds": round(time.monotonic() - t0, 3)}
+        if via:
+            row["via"] = via
+        self._log(row)
+        if "phase_closed" in outcome:
+            self._closed = True   # discovery is over for this run
+        return row
+
     def _save_view(self, view) -> None:
         """view's full response, for learning its shape (no tokens or secrets)."""
         if self.view_sample is None:
@@ -372,23 +423,24 @@ class Discovery:
             self._log({"kind": "view", "outcome": f"error: {type(e).__name__}: {str(e)[:200]}",
                        "fallback": "brief persona ids"})
         ids = persona_ids(view)   # a persona not found in view keeps its brief id
-        asked = 0
+        names = self._names = _display_names(view)
+        self._asked, self._closed = 0, False
+        # 1. Each person's own suggested questions first (view lists them).
+        for key, questions in suggested_questions(view).items():
+            for n, text in enumerate(questions, 1):
+                self._ask(key, ids, f"suggested-{key}-{n}", "suggested", text)
+        # 2. One question per rule, to the person who owns it; a deflection is followed
+        #    once: to the person the answer names, else rephrased to name the rule.
         for q in QUESTIONS:
-            if asked >= MAX_QUESTIONS:
-                break
-            asked += 1
-            t0 = time.monotonic()
-            try:
-                answer = _answer_text(self.client.ask_person(ids[q.persona], q.text))
-                outcome = "answered"
-            except Exception as e:
-                answer, outcome = "", f"error: {type(e).__name__}: {str(e)[:200]}"
-            self._log({"kind": "ask_person", "persona": q.persona, "persona_id": ids[q.persona],
-                       "question_id": q.qid, "area": q.area, "question": q.text,
-                       "answer": answer, "outcome": outcome,
-                       "seconds": round(time.monotonic() - t0, 3)})
-            if "phase_closed" in outcome:
-                break  # discovery is over for this run
+            row = self._ask(q.persona, ids, q.qid, q.area, q.text)
+            if row is None or not row["deflected"]:
+                continue
+            other = named_persona(row["answer"], q.persona, names)
+            if other:
+                self._ask(other, ids, q.qid, q.area, q.text, via=f"named by {q.persona}")
+            elif q.followup:
+                self._ask(q.persona, ids, q.qid, q.area, q.followup, via="followup")
+        asked = self._asked
         mold = self.build_mold()
         self.mold_path.parent.mkdir(parents=True, exist_ok=True)
         self.mold_path.write_text(to_yaml(mold))
@@ -402,7 +454,15 @@ class Discovery:
                 "disagreements": len(mold["flags"])}
 
     def build_mold(self) -> dict:
-        answers = {r["question_id"]: r for r in self.log_rows if r.get("kind") == "ask_person"}
+        # Per question, its best answer: a real one over a deflection, else the last.
+        answers: dict[str, dict] = {}
+        for r in self.log_rows:
+            if r.get("kind") != "ask_person" or r["question_id"].startswith("suggested-"):
+                continue
+            best = answers.get(r["question_id"])
+            if best is None or best.get("deflected", False) or not r.get("deflected", False):
+                if best is None or best.get("deflected", False):
+                    answers[r["question_id"]] = r
         by_q = {q.qid: q for q in QUESTIONS}
         consts = _constants(self.policy)
         entries: dict[str, dict] = {}
@@ -441,9 +501,14 @@ class Discovery:
         areas = {}
         for q in QUESTIONS:
             row = answers.get(q.qid)
-            areas[q.area] = {"asked": q.persona, "question_id": q.qid,
+            areas[q.area] = {"asked": (row or {}).get("persona", q.persona), "question_id": q.qid,
                              "answer": (row or {}).get("answer", "")[:400] or None,
-                             "outcome": (row or {}).get("outcome", "not asked")}
+                             "outcome": (row or {}).get("outcome", "not asked"),
+                             "real_answer": bool(row) and not row.get("deflected", True)}
+        suggested = [{"persona": r["persona"], "question": r["question"],
+                      "answer": r["answer"][:400], "real_answer": not r.get("deflected", True)}
+                     for r in self.log_rows if r.get("kind") == "ask_person"
+                     and r["question_id"].startswith("suggested-")]
         behaviours = {}
         for name, b in BEHAVIOURS.items():
             row = answers.get(b["question_id"])
@@ -462,10 +527,130 @@ class Discovery:
             "questions_asked": len(answers),
             "policy_version": self.policy.version,
             "constants": entries,
+            "open_questions": self.open_questions(),
             "behaviours": behaviours,
+            "suggested_questions": suggested,
             "areas": areas,
             "flags": flags,
         }
+
+
+    def open_questions(self) -> dict:
+        """The two answers fix 5 waits on, verbatim, with code's reading of them and what
+        the desk does today. Nothing is changed from them automatically."""
+        def rows(qid):
+            return [{"asked": r["persona"], "question": r["question"],
+                     "answer": r["answer"][:600], "real_answer": not r.get("deflected", True)}
+                    for r in self.log_rows if r.get("question_id") == qid]
+        r11 = rows(OPEN_R11_COUNT)
+        return {
+            "r11_count_includes_this_return": {
+                "question_id": OPEN_R11_COUNT,
+                "answers": r11,
+                "reading": read_r11_count([a["answer"] for a in r11 if a["real_answer"]]),
+                "desk_today": "counts only the help desk's earlier returns (this return not "
+                              "added): more than 3 earlier returns goes to a person",
+                "decide_after_run": True},
+            "after_a_rejected_approval": {
+                "question_id": OPEN_REJECTED,
+                "answers": rows(OPEN_REJECTED),
+                "desk_today": "internal note, ticket handed to a person (with_person); no "
+                              "reply to the customer",
+                "decide_after_run": True},
+        }
+
+
+# ---- deflections, people, readings -------------------------------------------------------
+DEFLECTION = [re.compile(p, re.I) for p in (
+    r"\bask me about\b", r"^\s*i can walk you through\b", r"^\s*at \d{1,2}:\d{2}\b",
+    r"\bnot (really )?my (area|department)\b", r"\bi (don'?t|do not) (know|handle)\b",
+    r"\bask (someone|somebody) else\b")]
+RULE_TAG = re.compile(r"\bR\d{1,2}\b")
+
+
+def is_deflection(answer: str, earlier: list[str] = ()) -> bool:
+    """No real answer: empty, a pointer elsewhere ("Ask me about approvals..."), a
+    background event ("At 09:00: ..."), or the same canned text this person gave to
+    another question."""
+    a = (answer or "").strip()
+    if not a:
+        return True
+    if a in [e.strip() for e in earlier]:
+        return True
+    if RULE_TAG.search(a) and not re.match(r"^\s*at \d{1,2}:\d{2}\b", a):
+        return False
+    return any(p.search(a) for p in DEFLECTION)
+
+
+POINTER = re.compile(r"\b(ask|talk to|check with|speak (to|with)|that'?s (one )?for|"
+                     r"belongs to|owns|is (the one|who))\b", re.I)
+
+
+def points_elsewhere(answer: str, current: str, names: dict[str, str]) -> bool:
+    """"Ask Tomás, he owns that": the answer sends us to another of the four people."""
+    a = answer or ""
+    return (not RULE_TAG.search(a) and bool(POINTER.search(a))
+            and named_persona(a, current, names) is not None)
+
+
+def _display_names(view) -> dict[str, str]:
+    """persona key -> its display name's first word, folded ("Tomás Reyes" -> "tomas")."""
+    out = {}
+    ids = persona_ids(view)
+    for p in _people(view):
+        if not isinstance(p, dict):
+            continue
+        pid = str(p.get("id") or p.get("persona_id") or "")
+        key = next((k for k, v in ids.items() if v == pid), None)
+        name = _fold(str(p.get("display_name") or p.get("name") or "")).split(" ")[:1]
+        if key and name and name[0]:
+            out[key] = name[0]
+    return out
+
+
+def named_persona(answer: str, current: str, names: dict[str, str]) -> str | None:
+    """Another person the answer points to ("ask Tomás", "that's Ivy's area")."""
+    text = _fold(answer or "")
+    for key in PERSONAS:
+        if key == current:
+            continue
+        for word in {key, names.get(key, key)}:
+            if re.search(rf"\b{re.escape(word)}\b", text):
+                return key
+    return None
+
+
+def suggested_questions(view) -> dict[str, list[str]]:
+    """persona key -> the suggested_questions view lists for that person."""
+    ids = persona_ids(view)
+    out: dict[str, list[str]] = {}
+    for p in _people(view):
+        if not isinstance(p, dict):
+            continue
+        pid = str(p.get("id") or p.get("persona_id") or "")
+        key = next((k for k, v in ids.items() if v == pid), None)
+        qs = p.get("suggested_questions")
+        if key and isinstance(qs, list):
+            out[key] = [str(q)[:500] for q in qs if isinstance(q, str) and q.strip()]
+    return out
+
+
+def read_r11_count(answers: list[str]) -> str:
+    """Code's reading of the R11-count answers: includes | excludes | unclear."""
+    text = " ".join(answers).lower()
+    inc = re.search(r"\b(this (one|return|request|ticket) (counts|is counted|is included)|"
+                    r"including (this|the current|the new)|counts? (it|this one)|"
+                    r"that'?s (4|four)|that is (4|four)|(yes|yep)\b.{0,40}\b(team|person)|"
+                    r"comes? to (my|our) team|goes to (my|our) team|pass(ed)? (it )?to "
+                    r"(a person|my team|us))", text)
+    exc = re.search(r"\b(does ?n[o']?t count|not count|not included|exclud\w*|only (the )?"
+                    r"(earlier|previous|past) returns|before this one|not more than 3|handle it "
+                    r"(as usual|normally))", text)
+    if inc and not exc:
+        return "includes"
+    if exc and not inc:
+        return "excludes"
+    return "unclear"
 
 
 # ---- a small YAML writer (no dependency) ---------------------------------------------------
