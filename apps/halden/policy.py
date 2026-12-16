@@ -174,8 +174,35 @@ def decide(facts: Facts, order: Order | None, customer_history: CustomerHistory,
 
     day = max(0, (virtual_now - order.delivered_on).days)  # delivery day = day 0
     if facts.condition in HALDEN_ERRORS:
-        return _halden_error(facts, order, chosen, day, virtual_now, policy)
-    return _customer_return(facts, order, chosen, day, policy)
+        decision = _halden_error(facts, order, chosen, day, virtual_now, policy)
+    else:
+        decision = _customer_return(facts, order, chosen, day, policy)
+    return _credit_needs_customer(decision, order, policy)
+
+
+def _credit_needs_customer(decision: Decision, order: Order, policy: PolicyConfig) -> Decision:
+    """credit_line needs the customer id. Without one, no credit_line is attempted
+    (not even after an approval): a person takes the ticket, with a note saying
+    what was decided."""
+    credits = [a for a in decision.actions + decision.held if a.kind == "credit"]
+    if not credits or order.customer_id:
+        return decision
+    total = sum(a.amount_cents for a in credits)
+    rules = decision.rules
+    note = (f"Store credit of {fmt_cents(total)} is due on order {order.order_id} "
+            f"({', '.join(rules)}), but no customer id was found on the order or the ticket, "
+            "so credit_line was not attempted and nothing was sent. Decided outcome: "
+            f"{decision.summary}. Please issue it by hand.")
+    text = _reply_text(["Thanks for getting in touch. A member of our team will look at this "
+                        "personally and get back to you shortly."], [])
+    return Decision(
+        actions=[Action("note", rules=rules, params={"text": note}),
+                 Action("reply", rules=rules, params={"text": text}),
+                 Action("hand_to_person", rules=rules,
+                        params={"reason": "store credit due but no customer id"})],
+        rules=rules, status="with_person", policy_version=policy.version,
+        summary=f"handed to a person: store credit of {fmt_cents(total)} due but no customer "
+                "id; credit_line not attempted; with_person")
 
 
 def _ask_identification(policy: PolicyConfig) -> Decision:

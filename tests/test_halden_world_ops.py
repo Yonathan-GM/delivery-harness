@@ -194,3 +194,45 @@ def test_a_readable_order_gets_no_shape_note(desk, caplog):
         ticket(d, w, "T-23", "m@x.com", "Headlamp arrived cracked, no replacement please.",
                "HT-23", vnow="2026-12-11T09:00:00Z")
     assert "WORLD SHAPE MISMATCH" not in caplog.text and w.of("helpdesk_note") == []
+
+
+# ---- no customer id: never attempt credit_line; note + with_person ---------------------------
+def no_customer(w, tid, email, text, order_id):
+    w.orders[order_id]["customer_id"] = ""
+    w.add_ticket(tid, email, text)
+    w.tickets[tid]["ticket"]["customer"] = ""
+
+
+def test_credit_without_a_customer_id_goes_to_a_person(desk):
+    d, w = desk
+    w.add_order(order("HT-24", "n@x.com", [("Rain jacket", 18000, {})]))
+    no_customer(w, "T-24", "n@x.com", "Rain jacket unused, tags on. Store credit please.", "HT-24")
+    out = d.handle({"kind": "ticket.created", "virtual_now": VNOW,
+                    "payload": {"ticket_id": "T-24", "order_id": "HT-24"}})
+    assert "payments_credit" not in w.calls and w.money() == []     # never attempted
+    assert w.of("payments_label") == [] and w.statuses["T-24"] == "with_person"
+    assert out["status"] == "handled" and "no customer id" in out["summary"]
+    notes = [a["text"] for a in w.of("helpdesk_note")]
+    assert any("$172.00" in n and "credit_line was not attempted" in n for n in notes)
+    [reply] = w.replies("T-24")
+    assert "member of our team" in reply
+
+
+def test_gift_credit_above_the_limit_without_customer_id_asks_no_approval(desk):
+    d, w = desk
+    w.add_order(order("HT-25", "o@x.com", [("Two-person tent", 42000, {})],
+                      delivered="2026-12-10", gift=True))
+    no_customer(w, "T-25", "o@x.com", "The tent arrived torn. No replacement please.", "HT-25")
+    d.handle({"kind": "ticket.created", "virtual_now": "2026-12-11T09:00:00Z",
+              "payload": {"ticket_id": "T-25", "order_id": "HT-25"}})
+    assert "payments_credit" not in w.calls and w.of("teamchat_request_approval") == []
+    assert w.statuses["T-25"] == "with_person"
+
+
+def test_refund_without_a_customer_id_still_goes_ahead(desk):
+    d, w = desk
+    w.add_order(order("HT-26", "p@x.com", [("Rain jacket", 18000, {})]))
+    no_customer(w, "T-26", "p@x.com", "Rain jacket unused, refund please.", "HT-26")
+    d.handle({"kind": "ticket.created", "virtual_now": VNOW,
+              "payload": {"ticket_id": "T-26", "order_id": "HT-26"}})
+    assert w.money() == [("refund", 17200)] and w.statuses["T-26"] == "solved"

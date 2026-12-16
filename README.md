@@ -101,6 +101,9 @@ complete only after all of its actions succeeded (a crash part-way is resumed by
 - An order with a shipping fee but no shipping line we can identify, or with no customer id (order or
   ticket), is never skipped silently: `WORLD SHAPE MISMATCH` is logged with the order's field names (no
   values) and an internal note is added to the ticket (once, its own idempotency key).
+- With no customer id, `credit_line` is never attempted (nor an approval asked for a credit): the policy
+  hands the ticket to a person (`with_person`) with a note giving the credit that was due and why.
+  Refunds go ahead (R11 then counts returns by email).
 
 **Next steps:** check `work/<run_id>/world-tools.json` (`mismatches`) on the first real run. Cost per model call is not computed yet (tokens are recorded; prices are not).
 

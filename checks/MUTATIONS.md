@@ -109,3 +109,12 @@ Run with `uv run pytest -q tests/test_halden_world_ops.py`, one bug at a time.
 | 1 | A shipping fee with no shipping line is not detected (shipping refund silently skipped) | apps/halden/world.py:248 | `not order.shipping_line_id` -> `order.shipping_line_id is False` | CAUGHT: `test_shipping_fee_without_a_shipping_line_is_logged_and_noted` |
 | 2 | Mismatch logged but no internal note on the ticket | apps/halden/service.py:218 | note action list -> `[]` | CAUGHT: `test_shipping_fee_without_a_shipping_line_is_logged_and_noted`, `test_no_customer_id_is_logged_and_noted` |
 | 3 | The log line carries the order's values, not only field names | apps/halden/service.py:209 | fields + `repr(order.to_dict())` | CAUGHT: `test_shipping_fee_without_a_shipping_line_is_logged_and_noted`, `test_no_customer_id_is_logged_and_noted` |
+
+## 2026-12-16 - No customer id: no credit_line, hand to a person
+
+Run with `uv run pytest -q tests/test_halden_world_ops.py`, one bug at a time.
+
+| # | Bug planted | Where | Change | Caught by |
+|---|---|---|---|---|
+| 1 | Credit attempted with no customer id (guard removed) | apps/halden/policy.py:180 | `return _credit_needs_customer(decision, order, policy)` -> `return decision` | CAUGHT: `test_credit_without_a_customer_id_goes_to_a_person`, `test_gift_credit_above_the_limit_without_customer_id_asks_no_approval` |
+| 2 | Credits held for approval (R10) are not checked, so an approval is asked for a credit that cannot be sent | apps/halden/policy.py:187 | `decision.actions + decision.held` -> `decision.actions` | CAUGHT: `test_gift_credit_above_the_limit_without_customer_id_asks_no_approval` |
