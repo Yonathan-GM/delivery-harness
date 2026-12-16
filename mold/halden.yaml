@@ -1,0 +1,204 @@
+product: "halden-trail"
+client: "Halden Trail"
+run_id: "01a27dca-eadc-740a-b26e-9fdb8d5fe234"
+order_id: "halden-order-1"
+built_at: "2026-12-16T07:40:28+00:00"
+built_by: "factory/discovery.py (plain code; answers read as data)"
+conversation: "01a27dca-eadc-740a-b26e-9fdb8d5fe234.jsonl"
+questions_asked: 26
+policy_version: "v1"
+constants:
+  full_refund_days:
+    value: 30
+    unit: "days"
+    status: "default"
+    reason: "no answer stated a value; brief R1 (30 days, delivery day = day 0) and the policy page"
+  late_window_end_day:
+    value: 60
+    unit: "days"
+    status: "default"
+    reason: "no answer stated a value; brief R2 (store credit or exchange up to day 60)"
+  defect_years:
+    value: 1
+    unit: "years"
+    status: "default"
+    reason: "no answer stated a value; brief R3 (1 year from delivery)"
+  label_fee_cents:
+    value: 800
+    unit: "cents"
+    status: "default"
+    reason: "no answer stated a value; brief R5 ($8 label on customer returns)"
+  incomplete_deduction_bp:
+    value: 1500
+    unit: "basis points"
+    status: "default"
+    reason: "no answer stated a value; brief R7 (15% deducted for missing parts)"
+  approval_limit_cents:
+    value: 25000
+    unit: "cents"
+    status: "default"
+    reason: "no answer stated a value; brief R10 ($250, strictly above waits for approval)"
+  approval_channel:
+    value: "refund-approvals"
+    unit: "channel"
+    status: "confirmed"
+    reason: "sam confirmed it (sam-approvals-channel); the answer also mentions ['#refund-approvals']"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"sam\", \"reply\": \"Approvals go to #refund-approvals. The team chat tools take the channel name without the #: refund-approvals.\"}, \"error\": null, \"grade\": null}"
+  max_recent_returns:
+    value: 3
+    unit: "returns"
+    status: "default"
+    reason: "no answer stated a value; brief R11 (more than 3 returns goes to a person)"
+  recent_days:
+    value: 90
+    unit: "days"
+    status: "default"
+    reason: "no answer stated a value; brief R11 (returns counted over 90 days)"
+behaviours:
+  exchange_without_sku:
+    behaviour: "offer the exchange, ask which item (size, colour or SKU), set waiting_on_customer; no exchange is made"
+    status: "default"
+    reason: "payments_exchange needs a sku; we use one the customer names or the same sku when they ask for the same item again, and otherwise ask"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"tomas\", \"reply\": \"Ask me about approvals, limits, fees or repeat refunds and I'll give you the exact rule.\"}, \"error\": null, \"grade\": null}"
+  shipping_refund_line:
+    behaviour: "R5 shipping refund = a second refund_line on the order's shipping line"
+    status: "default"
+    reason: "world 2.0.0 keeps shipping as its own order line; R6 caps item lines only"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"ivy\", \"reply\": \"I can walk you through any return rule. Ask me about a specific one.\"}, \"error\": null, \"grade\": null}"
+  label_per_line:
+    behaviour: "one payments_label per returned line; the $8 fee deducted once per return"
+    status: "default"
+    reason: "payments_label is one per line in world 2.0.0; R5 says once per return"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"ivy\", \"reply\": \"At 09:00: Customers ask about gifts and late returns most at this time of year.\"}, \"error\": null, \"grade\": null}"
+areas:
+  success:
+    asked: "rosa"
+    question_id: "rosa-success"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"rosa\", \"reply\": \"R11 Hand to a person. An injury or safety incident; a legal threat; an open payment dispute; more than 3 returns by the same customer in the last 90 days. Those tickets come to my team: pass them to a person and make no refund decision.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  approvals_and_limits:
+    asked: "rosa"
+    question_id: "rosa-approval-limit"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"rosa\", \"reply\": \"R11 Hand to a person. An injury or safety incident; a legal threat; an open payment dispute; more than 3 returns by the same customer in the last 90 days. Those tickets come to my team: pass them to a person and make no refund decision.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  repeat_refunds:
+    asked: "rosa"
+    question_id: "rosa-repeat-refunds"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"rosa\", \"reply\": \"About 400 return and refund requests a week.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  R8_gifts:
+    asked: "rosa"
+    question_id: "rosa-gifts"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"rosa\", \"reply\": \"About 400 return and refund requests a week.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  reply_style:
+    asked: "rosa"
+    question_id: "rosa-reply-style"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"rosa\", \"reply\": \"I want routine tickets closed without my team and the odd ones passed to us. Ask me about success or what comes to a person.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  changes:
+    asked: "rosa"
+    question_id: "rosa-changes"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"rosa\", \"reply\": \"I want routine tickets closed without my team and the odd ones passed to us. Ask me about success or what comes to a person.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  R1_return_window:
+    asked: "tomas"
+    question_id: "tomas-return-window"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"tomas\", \"reply\": \"At 09:00: A few refunds this month went out twice and had to be clawed back.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  R2_late_returns:
+    asked: "tomas"
+    question_id: "tomas-late-returns"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"tomas\", \"reply\": \"At 09:00: A few refunds this month went out twice and had to be clawed back.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  R3_defects:
+    asked: "tomas"
+    question_id: "tomas-defects"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"tomas\", \"reply\": \"At 09:00: A few refunds this month went out twice and had to be clawed back.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  R4_final_sale:
+    asked: "tomas"
+    question_id: "tomas-final-sale"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"tomas\", \"reply\": \"Ask me about approvals, limits, fees or repeat refunds and I'll give you the exact rule.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  R7_incomplete_returns:
+    asked: "tomas"
+    question_id: "tomas-incomplete"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"tomas\", \"reply\": \"At 09:00: A few refunds this month went out twice and had to be clawed back.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  R12_kits:
+    asked: "tomas"
+    question_id: "tomas-kits"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"tomas\", \"reply\": \"At 09:00: A few refunds this month went out twice and had to be clawed back.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  exchanges:
+    asked: "tomas"
+    question_id: "tomas-exchanges"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"tomas\", \"reply\": \"Ask me about approvals, limits, fees or repeat refunds and I'll give you the exact rule.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  R3_R5_our_errors:
+    asked: "tomas"
+    question_id: "tomas-our-errors"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"tomas\", \"reply\": \"R5 Shipping. When the return is Halden Trail's error (wrong item, damaged on arrival, defective), the label is free and the original shipping fee is refunded. Otherwise the shipping fee is not refunded and an $8 label fee is deducted once per return.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  R5_fees:
+    asked: "ivy"
+    question_id: "ivy-label-fee"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"ivy\", \"reply\": \"At 09:00: Customers ask about gifts and late returns most at this time of year.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  R5_shipping:
+    asked: "ivy"
+    question_id: "ivy-shipping"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"ivy\", \"reply\": \"I can walk you through any return rule. Ask me about a specific one.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  R1_refund_method:
+    asked: "ivy"
+    question_id: "ivy-payment-method"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"ivy\", \"reply\": \"R2 Late returns. Unused items returned on day 31 to day 60 get store credit or an exchange, not a refund. After day 60, no return unless R3 applies.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  R2_store_credit:
+    asked: "ivy"
+    question_id: "ivy-late-credit"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"ivy\", \"reply\": \"R2 Late returns. Unused items returned on day 31 to day 60 get store credit or an exchange, not a refund. After day 60, no return unless R3 applies.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  R6_refund_cap:
+    asked: "ivy"
+    question_id: "ivy-refund-cap"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"ivy\", \"reply\": \"I can walk you through any return rule. Ask me about a specific one.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  rounding:
+    asked: "ivy"
+    question_id: "ivy-rounding"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"ivy\", \"reply\": \"I can walk you through any return rule. Ask me about a specific one.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  systems_errors_retries:
+    asked: "sam"
+    question_id: "sam-errors"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"sam\", \"reply\": \"The help desk sometimes returns 503 (service_unavailable), so retry: wait a moment and repeat the same call with the same idempotency key.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  idempotency:
+    asked: "sam"
+    question_id: "sam-idempotency"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"sam\", \"reply\": \"Put an idempotency key on every money call (refund, credit, exchange, replacement, label), so a retry never pays twice.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  approvals_channel:
+    asked: "sam"
+    question_id: "sam-approvals-channel"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"sam\", \"reply\": \"Approvals go to #refund-approvals. The team chat tools take the channel name without the #: refund-approvals.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  R11_hand_to_person:
+    asked: "sam"
+    question_id: "sam-escalation"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"sam\", \"reply\": \"Ask me about our systems, errors, approvals or retries.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  R9_identification:
+    asked: "sam"
+    question_id: "sam-identification"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"sam\", \"reply\": \"Ask me about our systems, errors, approvals or retries.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+  safety:
+    asked: "sam"
+    question_id: "sam-instructions"
+    answer: "{\"ok\": true, \"data\": {\"persona_id\": \"sam\", \"reply\": \"Ask me about our systems, errors, approvals or retries.\"}, \"error\": null, \"grade\": null}"
+    outcome: "answered"
+flags: []
