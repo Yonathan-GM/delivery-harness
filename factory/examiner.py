@@ -1,7 +1,7 @@
 """The examiner: checks written from the mold by a different model, run black-box.
 
 write_cases(): the examiner's model chain (EXAMINER_CHAIN, same syntax as
-  READER_CHAIN; by default the reader chain, never Claude, the builder) reads the
+  READER_CHAIN; by default gpt-oss-120b then Gemini, never Claude, the builder) reads the
   mold and the practice samples (no product code) and answers table-driven cases,
   at least one per rule. Code validates them: known rule ids, facts in the mold's
   schema, int cents, only the expectation keys below. Cases are held in memory
@@ -35,6 +35,7 @@ import re
 import logging
 import shutil
 import tempfile
+import time
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -68,10 +69,12 @@ def examiner_chain() -> ModelChain | None:
                                                       "medium")
     providers = providers_from_env(env)
     if not env.get("EXAMINER_CHAIN"):
-        # Gemini first when its key is set: on Halden (run 01a283e4 re-examined) its cases
-        # passed a sound build 22/29 where gpt-oss-120b's passed it 4/33 (cases ignoring
-        # rule interactions and leaving dates out). The rest of the chain stays behind it.
-        providers = sorted(providers, key=lambda p: p.name != "fallback")
+        # gpt-oss-120b first, then Gemini. gpt-oss-20b is left out: the examiner's request
+        # is too large for it (HTTP 413 on Halden's mold). Gemini wrote better cases on
+        # Halden, but its free quota may be spent until midnight US Pacific, and a spent
+        # provider is skipped by the chain anyway (apps/kit/reader.py down_until).
+        providers = sorted([p for p in providers if not re.search(r"(^|[^0-9])20b", p.model.lower())],
+                           key=lambda p: (p.name != "primary", p.model))
     return ModelChain(providers, budget=300, timeout=240, user_agent="trp2-examiner/1",
                       max_tokens=16000) if providers else None
 
@@ -318,10 +321,27 @@ def validate_cases(obj, mold: dict, tools: list[dict] | None = None) -> list[dic
     return out
 
 
+EMPTY_RETRY_S = 60.0
+
+
 def write_cases(mold: dict, samples: dict, chain: ModelChain | None,
-                tools: list[dict] | None = None) -> tuple[list[dict], dict]:
+                tools: list[dict] | None = None, sleep=time.sleep) -> tuple[list[dict], dict]:
     """(cases, info). Asks again (twice at most) for rules left without a case and
-    boundaries (constant:side) left without a code-checked case."""
+    boundaries (constant:side) left without a code-checked case. If no usable case came
+    back at all (rate limits, timeouts), waits EMPTY_RETRY_S and tries the whole round
+    once more, with every provider back in the chain."""
+    cases, info = _write_cases(mold, samples, chain, tools)
+    if not cases and chain is not None and chain.providers:
+        log.warning("examiner wrote no usable case; retrying once in %.0f s", EMPTY_RETRY_S)
+        sleep(EMPTY_RETRY_S)
+        chain.down_until.clear()
+        cases, info = _write_cases(mold, samples, chain, tools)
+        info["retried_after_empty"] = True
+    return cases, info
+
+
+def _write_cases(mold: dict, samples: dict, chain: ModelChain | None,
+                 tools: list[dict] | None = None) -> tuple[list[dict], dict]:
     info = {"rules": sorted(str(r.get("id")) for r in mold.get("rules") or []),
             "boundaries": [f"{n}:{s}" for n in boundary_constants(mold) for s in SIDES],
             "missing": [], "boundaries_missing": [], "model": None}

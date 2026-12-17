@@ -14,7 +14,7 @@ For a client we have never seen, the factory has two desks it could release
 - the **fallback desk**: a model proposes actions per ticket and code decides what runs
   (`apps/kit/fallback.py`).
 
-A different model, the **examiner** (Gemini first, then gpt-oss, never Claude:
+A different model, the **examiner** (gpt-oss-120b first, then Gemini, never Claude:
 `factory/examiner.py`), writes test cases from the mold only. The cases are held away from
 the builder (see `gate.json` `kept_out_by`). The examiner is weaker than the builder: on
 Halden about a third of its cases were wrong, mostly forgetting that one rule's fee applies
@@ -50,6 +50,6 @@ row. When the fallback desk wins, the order's `fallback` row says why.
 at serving time (`apps/kit/product.py` `guard`/`money_rails`), so a case the examiner never
 wrote is still covered.
 
-**Model failure.** The examiner and the fallback desk work on gpt-oss alone. A provider that
+**Model failure.** The examiner and the fallback desk work on gpt-oss alone; gpt-oss-20b is not used by the examiner (its request is too large), and a round with no usable case is retried once after 60 s. A provider that
 times out or answers 429 is skipped for 5 minutes in that chain (`apps/kit/reader.py`
 `down_until`), so a Gemini quota that has not reset costs one try, not one per request.

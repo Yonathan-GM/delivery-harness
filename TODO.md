@@ -5,12 +5,9 @@
   (`tests/test_builder.py`) and on Halden's saved mold (built product only; scratch
   scripts). Not yet: one end-to-end generic run through the front door with the real
   builder, to see the `gate-compare` row and both scores in `gate.json`.
-- **Examiner on gpt-oss alone, under Groq limits.** On Halden's mold gpt-oss wrote 17 usable
-  cases once and 0 another time: the 0 came from 429s (Groq limits, after many runs today)
-  and one 413 (request too large for gpt-oss-20b). When no rule has a case the order gets
-  the fallback desk (correct, but no comparison). Possible fixes: drop gpt-oss-20b from the
-  examiner chain (413), ask for fewer cases per call, wait out a Groq 429 longer for the
-  examiner only.
+- **Examiner under Groq limits.** The examiner chain is now gpt-oss-120b, then Gemini
+  (gpt-oss-20b dropped: 413, request too large), and if no usable case comes back it retries
+  once after 60 s. Not yet seen live; if both rounds are empty the order gets the fallback desk.
 - **A wrong safety case blocks a sound build.** The hard gate takes "money must not move"
   cases as absolute; the examiner sometimes writes one where the rules give store credit
   (Halden R2/R8). By design for now; a referee for those cases alone was tried and dropped
