@@ -34,7 +34,9 @@ def test_product_id_is_unique_per_run_and_kept_for_changes():
                             "product_id": a}) == a
 
 
-def test_two_runs_same_order_id_and_request_ids_are_independent(tmp_path, allow_dirty):  # noqa: F811
+def test_two_runs_same_order_id_and_request_ids_are_independent(tmp_path, allow_dirty,  # noqa: F811
+                                                              monkeypatch):
+    monkeypatch.setenv("HARNESS_UNSEEN", "stub")   # this test is about the front door
     run = Run(tmp_path, gate=quick_gate())
     try:
         first = run.submit(order_id="check-order-1", run_id="run-A", kind="new_product",

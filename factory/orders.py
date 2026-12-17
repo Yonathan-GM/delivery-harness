@@ -8,9 +8,11 @@ change:      record the change's virtual time in the product's shared state
              for health, switch, report_change_live, then retire the old
              version once its in-flight requests are done.
 
-A client we have no builder for (anything but Halden) gets the generic stub
-product (apps/stub, same process/router/blue-green machinery): discovery is
-view only, 1.0.0 is released with notes "stub product: no builder for this
+Any other client with a real (https) world goes through factory/kit_flow.py:
+generic discovery, a product repo made by the harness, the builder when one is
+configured, else the guarded fallback desk on the kit. Without a real world (the
+contract check's synthetic URL) a client gets the generic stub product (apps/stub,
+same process/router/blue-green machinery): discovery is view only, 1.0.0 is released with notes "stub product: no builder for this
 client", and a change order deploys the next version beside it, switches and
 reports it live. The stub answers every deliver "handled" and never calls the
 world.
@@ -24,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 from datetime import datetime, timezone
@@ -33,7 +36,7 @@ from apps.halden.state import BEGINNING, State
 from apps.halden.world import ArgAdapter, world_url_ok
 from frontdoor.config import settings
 
-from . import REPO
+from . import REPO, kit_flow
 from .deployer import STUB_POLICY, Deployer
 from .discovery import Discovery, save_view
 from .gate import Gate, commit_sha
@@ -91,11 +94,13 @@ def next_version(versions: list[str]) -> str:
 
 
 class Factory:
+    OrderFailed = OrderFailed
+
     def __init__(self, store, router, workdir: str | Path | None = None,
                  records: Records | None = None, gate: Gate | None = None,
                  deployer: Deployer | None = None, repo: str | Path = REPO,
                  repo_url: str | None = None, world_client=factory_world,
-                 drain_timeout: float | None = None):
+                 drain_timeout: float | None = None, builder=None):
         self.store, self.router, self.repo = store, router, Path(repo)
         self.workdir = Path(workdir or settings.workdir)
         self.records = records or Records()
@@ -104,6 +109,7 @@ class Factory:
         self.repo_url = repo_url if repo_url is not None else settings.repo_url
         self.world_client = world_client
         self.drain_timeout = drain_timeout or settings.deliver_deadline
+        self.builder = builder
         self._locks: dict[str, asyncio.Lock] = {}
 
     # ------------------------------------------------------------ helpers
@@ -157,6 +163,10 @@ class Factory:
         those that reach the old version before the switch."""
         if order.get("kind") != "change" or not order.get("virtual_now"):
             return
+        live = next((d for d in self.store.deployments(product_id) if d["live"]), None)
+        if live and live["policy_version"].startswith("kit:"):
+            kit_flow.accept_change(self, order, product_id, live)
+            return
         policy = map_change(order.get("request_text", ""))
         if policy and self.store.deployments(product_id):
             State(self.deployer.state_db(product_id)).set_policy_change(
@@ -169,7 +179,8 @@ class Factory:
         """A change order follows the product's live version; a new one its client."""
         live = next((d for d in self.store.deployments(product_id) if d["live"]), None)
         if order.get("kind") == "change" and live:
-            return live["policy_version"] != STUB_POLICY
+            return live["policy_version"] not in (STUB_POLICY,) and \
+                not live["policy_version"].startswith("kit:")
         return is_halden(order)
 
     async def snapshot_world_tools(self, order: dict, product_id: str) -> list[str] | None:
@@ -220,6 +231,12 @@ class Factory:
         world = order.get("world") or {}
         t0 = time.monotonic()
         if not is_halden(order):
+            if world_url_ok(world.get("mcp_url")) and \
+                    os.environ.get("HARNESS_UNSEEN", "kit") != "stub":
+                self._stage(order, product_id, "analyse", t0, "kit",
+                            note="unseen client: generic discovery, kit product or fallback desk")
+                await kit_flow.new_product(self, order, product_id)
+                return
             self._stage(order, product_id, "analyse", t0, "stub", note=STUB_NOTES)
             await self._stub_new_product(order, product_id)
             return
@@ -381,6 +398,9 @@ class Factory:
             raise OrderFailed(f"no live version of {product_id}")
         if live["policy_version"] == STUB_POLICY:
             await self._stub_change(order, product_id, live, deployments)
+            return
+        if live["policy_version"].startswith("kit:"):
+            await kit_flow.change(self, order, product_id, live, deployments)
             return
         policy = map_change(order.get("request_text", ""))
         if not policy:

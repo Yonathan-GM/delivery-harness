@@ -1,7 +1,8 @@
 """Runs each product version as its own process and registers it with the router.
 
-start():  python -m apps.halden (or apps.stub, for a client we have no builder for:
-          policy_version "stub") on a free local port with the version's env,
+start():  python -m apps.halden, apps.stub (policy_version "stub"), or apps.kit for a
+          kit product (policy_version "kit:<desk>:<config>", run from the checkout of
+          its product-repo commit in products/<id>/releases/<version>) on a free local port with the version's env,
           wait for GET /health, add it to the router (not live yet).
 retire(): after traffic has moved, wait until the router has no request in
           flight to that version, then stop the process and forget it.
@@ -37,7 +38,14 @@ STUB_POLICY = "stub"   # deployments with this policy_version run the generic st
 
 
 def app_module(policy_version: str) -> str:
+    if policy_version.startswith("kit:"):
+        return "apps.kit"
     return "apps.stub" if policy_version == STUB_POLICY else "apps.halden"
+
+
+def kit_policy(desk: str, config_name: str) -> str:
+    """A kit deployment's policy_version: kit:<desk>:<config name>, e.g. kit:fallback:v1."""
+    return f"kit:{desk}:{config_name}"
 
 
 def free_port() -> int:
@@ -79,6 +87,10 @@ class Deployer:
         path.parent.mkdir(parents=True, exist_ok=True)
         return str(path)
 
+    def release_dir(self, product_id: str, version: str) -> Path:
+        """Where a kit product version's checkout of its product-repo commit lives."""
+        return self.workdir / "products" / product_id / "releases" / version
+
     def child_env(self, product_id: str, version: str, policy_version: str, mcp_url: str,
                   app_token: str, port: int, extra_env: dict | None = None) -> dict:
         """The env of one app version: only what it needs. READER and the model keys
@@ -93,6 +105,13 @@ class Deployer:
                     "HALDEN_STATE_DB": self.state_db(product_id),
                     "HALDEN_WORLD_MCP_URL": mcp_url or "", "HALDEN_WORLD_TOKEN": app_token or "",
                     "HALDEN_NO_DOTENV": "1", "PYTHONUNBUFFERED": "1"})
+        if policy_version.startswith("kit:"):
+            _, desk, config_name = (policy_version.split(":", 2) + ["", ""])[:3]
+            env.update({"KIT_PRODUCT_DIR": str(self.release_dir(product_id, version)),
+                        "KIT_DESK": desk or "product", "KIT_POLICY_VERSION": config_name or "v1",
+                        "KIT_VERSION": version, "KIT_STATE_DB": self.state_db(product_id),
+                        "KIT_WORLD_MCP_URL": mcp_url or "", "KIT_WORLD_TOKEN": app_token or "",
+                        "KIT_NO_DOTENV": "1"})
         return env
 
     def start(self, product_id: str, version: str, policy_version: str,

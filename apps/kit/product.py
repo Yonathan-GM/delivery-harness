@@ -26,6 +26,7 @@ import hashlib
 import importlib
 import json
 import logging
+import os
 import sys
 import time
 from datetime import date
@@ -41,6 +42,7 @@ from .world import WorldShapeError, first
 
 log = logging.getLogger("kit.product")
 
+CONFIG_WAIT_S = float(os.environ.get("KIT_CONFIG_WAIT_S", "30"))
 PERSON_STATUS_WORDS = ("with_person", "escalated", "needs_human", "pending", "open")
 SOLVED_WORDS = ("solved", "resolved", "closed", "done")
 CANONICAL = {   # canonical argument -> field names it may go by in a world schema
@@ -171,6 +173,8 @@ class ProductDesk(BaseDesk):
         return mapped[0] if mapped else None
 
     def _mapped(self, action, subject, order_id):
+        if action.kind.startswith("call:"):    # a direct world call (fallback desk, kit jobs)
+            return action.params["tool"], dict(action.params.get("args") or {})
         if self.actions_mod is not None and hasattr(self.actions_mod, "to_call"):
             got = self.actions_mod.to_call(action, subject, order_id)
             if got:
@@ -281,6 +285,12 @@ class ProductDesk(BaseDesk):
         name = self.state.policy_for(opened_at)
         if name and name != self.policy_version:
             cfg = self.state.get_config(name)
+            # The factory records the change's time first and its values moments
+            # later: wait a little for them rather than decide by the old rules.
+            deadline = time.monotonic() + CONFIG_WAIT_S
+            while cfg is None and time.monotonic() < deadline:
+                time.sleep(0.5)
+                cfg = self.state.get_config(name)
             if cfg is not None:
                 return name, cfg
             log.warning("policy %s recorded but has no config; using %s", name,
@@ -323,7 +333,7 @@ class ProductDesk(BaseDesk):
 
     # ------------------------------------------------------------ tickets
     def ticket_created(self, payload: dict, virtual_now) -> dict:
-        read_by = time.monotonic() + reading_window()
+        read_by = time.monotonic() + max(reading_window(), 20.0)
         ticket_id = str(payload.get("ticket_id") or "")
         if not ticket_id:
             raise BadRequest("payload has no ticket_id")
@@ -352,7 +362,8 @@ class ProductDesk(BaseDesk):
                            have={"helpdesk_get_ticket": raw})
             ctx = {"kind": "ticket.created", "payload": payload, "ticket": ticket,
                    "world": world, "variables": variables, "virtual_now": str(virtual_now),
-                   "today": today.isoformat(), "policy_version": cfg_name}
+                   "today": today.isoformat(), "policy_version": cfg_name,
+                   "deadline": read_by}
             decision = self._decide(lambda: self.policy_mod.decide(facts, ctx, cfg), ticket_id)
             decision = self.guard(decision, cfg, ticket_id)
             inputs = {"facts": facts, "order_id": order_id, "virtual_time": str(virtual_now),

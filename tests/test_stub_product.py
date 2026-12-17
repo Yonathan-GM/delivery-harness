@@ -23,7 +23,8 @@ def quick_gate():
     return Gate(REPO, checks_cmd=[sys.executable, "-c", "pass"])
 
 
-def test_stub_product_new_deliveries_and_change(tmp_path, allow_dirty):  # noqa: F811
+def test_stub_product_new_deliveries_and_change(tmp_path, allow_dirty, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("HARNESS_UNSEEN", "stub")   # the stub path (kit path: test_kit_e2e)
     run = Run(tmp_path, gate=quick_gate())
     try:
         head = commit_sha(REPO)

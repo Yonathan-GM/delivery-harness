@@ -2,13 +2,13 @@
 
 Written by the factory (factory/records.py) at each release.
 
-| Product | Version | Policy | Commit | Released at (UTC) | Virtual time | Run | Order | Kind |
-|---|---|---|---|---|---|---|---|---|
-| contract-check-shop-cc56922f | 1.0.0 | stub | 7d7eac9ee89928eb1071e9a968d4d8cd67162f21 | 2026-12-16T07:34:27+00:00 | 2026-01-05T09:00:00Z | 01a27dc5-fa7c-7646-8160-a1e0689e62ac | check-order-1 | new_product |
-| contract-check-shop-cc56922f | 1.1.0 | stub | 7d7eac9ee89928eb1071e9a968d4d8cd67162f21 | 2026-12-16T07:34:51+00:00 | 2026-01-05T09:02:30Z | 01a27dc5-fa7c-7646-8160-a1e0689e62ac | check-change-1 | change |
-| halden-trail-cd49192b | 1.0.0 | v1 | efe633f9f5515cd921c600cc61a0f069f4a05e93 | 2026-12-16T07:40:36+00:00 | 2026-12-13T23:00:00Z | 01a27dca-eadc-740a-b26e-9fdb8d5fe234 | halden-order-1 | new_product |
-| halden-trail-cd49192b | 1.1.0 | v2 | efe633f9f5515cd921c600cc61a0f069f4a05e93 | 2026-12-16T07:44:44+00:00 | 2026-12-14T20:00:00Z | 01a27dca-eadc-740a-b26e-9fdb8d5fe234 | halden-change-1 | change |
-| halden-trail-5003d271 | 1.0.0 | v1 | 733a86d8413ace497c43d98c6c3aa269bfe72bef | 2026-12-16T08:13:56+00:00 | 2026-12-13T23:00:00Z | 01a27de9-3be6-7322-a5c9-a0930fe0a088 | halden-order-1 | new_product |
-| halden-trail-5003d271 | 1.1.0 | v2 | 733a86d8413ace497c43d98c6c3aa269bfe72bef | 2026-12-16T08:18:04+00:00 | 2026-12-14T20:00:00Z | 01a27de9-3be6-7322-a5c9-a0930fe0a088 | halden-change-1 | change |
-| halden-trail-9d3c922a | 1.0.0 | v1 | 6ba5671d95b9a2e1995954a2ced42b7d8c592220 | 2026-12-16T09:24:51+00:00 | 2026-12-13T23:00:00Z | 01a27e26-e8a1-72d0-ae9b-7bc5e0e29443 | halden-order-1 | new_product |
-| halden-trail-9d3c922a | 1.1.0 | v2 | 6ba5671d95b9a2e1995954a2ced42b7d8c592220 | 2026-12-16T09:28:59+00:00 | 2026-12-14T20:00:00Z | 01a27e26-e8a1-72d0-ae9b-7bc5e0e29443 | halden-change-1 | change |
+| Product | Version | Policy | Commit | Released at (UTC) | Virtual time | Run | Order | Kind | Repo |
+|---|---|---|---|---|---|---|---|---|---|
+| contract-check-shop-cc56922f | 1.0.0 | stub | 7d7eac9ee89928eb1071e9a968d4d8cd67162f21 | 2026-12-16T07:34:27+00:00 | 2026-01-05T09:00:00Z | 01a27dc5-fa7c-7646-8160-a1e0689e62ac | check-order-1 | new_product |  |
+| contract-check-shop-cc56922f | 1.1.0 | stub | 7d7eac9ee89928eb1071e9a968d4d8cd67162f21 | 2026-12-16T07:34:51+00:00 | 2026-01-05T09:02:30Z | 01a27dc5-fa7c-7646-8160-a1e0689e62ac | check-change-1 | change |  |
+| halden-trail-cd49192b | 1.0.0 | v1 | efe633f9f5515cd921c600cc61a0f069f4a05e93 | 2026-12-16T07:40:36+00:00 | 2026-12-13T23:00:00Z | 01a27dca-eadc-740a-b26e-9fdb8d5fe234 | halden-order-1 | new_product |  |
+| halden-trail-cd49192b | 1.1.0 | v2 | efe633f9f5515cd921c600cc61a0f069f4a05e93 | 2026-12-16T07:44:44+00:00 | 2026-12-14T20:00:00Z | 01a27dca-eadc-740a-b26e-9fdb8d5fe234 | halden-change-1 | change |  |
+| halden-trail-5003d271 | 1.0.0 | v1 | 733a86d8413ace497c43d98c6c3aa269bfe72bef | 2026-12-16T08:13:56+00:00 | 2026-12-13T23:00:00Z | 01a27de9-3be6-7322-a5c9-a0930fe0a088 | halden-order-1 | new_product |  |
+| halden-trail-5003d271 | 1.1.0 | v2 | 733a86d8413ace497c43d98c6c3aa269bfe72bef | 2026-12-16T08:18:04+00:00 | 2026-12-14T20:00:00Z | 01a27de9-3be6-7322-a5c9-a0930fe0a088 | halden-change-1 | change |  |
+| halden-trail-9d3c922a | 1.0.0 | v1 | 6ba5671d95b9a2e1995954a2ced42b7d8c592220 | 2026-12-16T09:24:51+00:00 | 2026-12-13T23:00:00Z | 01a27e26-e8a1-72d0-ae9b-7bc5e0e29443 | halden-order-1 | new_product |  |
+| halden-trail-9d3c922a | 1.1.0 | v2 | 6ba5671d95b9a2e1995954a2ced42b7d8c592220 | 2026-12-16T09:28:59+00:00 | 2026-12-14T20:00:00Z | 01a27e26-e8a1-72d0-ae9b-7bc5e0e29443 | halden-change-1 | change |  |

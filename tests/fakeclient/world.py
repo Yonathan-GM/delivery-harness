@@ -271,7 +271,8 @@ class FakeClientWorld:
 
     def t_orders_search(self, customer_id="", email=""):
         return {"orders": [o["order_id"] for o in self.orders.values()
-                           if customer_id and o["customer_id"] == customer_id
+                           if (not customer_id and not email)
+                           or customer_id and o["customer_id"] == customer_id
                            or email and o["email"] == email]}
 
     def t_orders_update_address(self, order_id, address):

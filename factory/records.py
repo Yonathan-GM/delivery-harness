@@ -21,8 +21,9 @@ RECORD_PATHS = ("RELEASES.md", "ledger/", "deliveries/", "conversations/", "mold
 RELEASES_HEADER = (
     "# Releases\n\n"
     "Written by the factory (factory/records.py) at each release.\n\n"
-    "| Product | Version | Policy | Commit | Released at (UTC) | Virtual time | Run | Order | Kind |\n"
-    "|---|---|---|---|---|---|---|---|---|\n")
+    "| Product | Version | Policy | Commit | Released at (UTC) | Virtual time | Run | Order | Kind "
+    "| Repo |\n"
+    "|---|---|---|---|---|---|---|---|---|---|\n")
 
 
 def _now() -> str:
@@ -57,9 +58,11 @@ class Records:
         return row
 
     def release(self, *, product: str, version: str, policy: str, commit: str,
-                virtual_now: str | None, run_id: str | None, order_id: str, kind: str) -> None:
+                virtual_now: str | None, run_id: str | None, order_id: str, kind: str,
+                repo: str = "") -> None:
+        """repo: where the commit lives (the product repo; empty = the harness repo)."""
         line = (f"| {product} | {version} | {policy} | {commit} | {_now()} | {virtual_now or ''} "
-                f"| {run_id or ''} | {order_id} | {kind} |\n")
+                f"| {run_id or ''} | {order_id} | {kind} | {repo} |\n")
         with self._lock:
             self.root.mkdir(parents=True, exist_ok=True)
             new = not self.releases_path.exists()
