@@ -109,3 +109,82 @@ def test_no_limit_heard_means_every_refund_waits(tmp_path):
 def test_numbers_in_reads_dollars_and_percents():
     assert {"60", "6000"} <= numbers_in("above $60 needs approval")
     assert "5000" in numbers_in("store credit of 50% of the box")
+
+
+# ---------------------------------------------------------------- targeted questions
+class RulesClient:
+    """A client with numbered rules on its page, people who say what they own only
+    through "Ask me about ..." pointers, and exact answers to rule-id questions
+    (the pattern seen in Halden run 01a27e26; names and rules here are invented)."""
+    PAGE = ("A1 Window. Unused goods returned within 30 days get a full refund.\n"
+            "A2 Fee. A $6 label fee is deducted once per return.\n"
+            "A3 Person. More than 2 returns by one customer in the last 60 days go to a person.")
+    PEOPLE = [{"id": "olga", "display_name": "Olga Berg · Owner", "role": "owner",
+               "suggested_questions": ["What matters most?"]},
+              {"id": "finn", "display_name": "Finn Holt · Finance", "role": "finance",
+               "suggested_questions": []},
+              {"id": "una", "display_name": "Una Park · Support lead", "role": "support-lead",
+               "suggested_questions": []}]
+    EXACT = {"A1": "A1 Window. Unused goods returned within 30 days (day 30 inside) get a full "
+                   "refund.",
+             "A2": "A2 Fee. A $6 label fee once per return; none when it is our error.",
+             "A3": "A3 Person. More than 2 returns in the last 60 days, counting this one."}
+    OWNS = {"finn": {"A2"}, "una": {"A1", "A3"}}
+
+    def __init__(self):
+        self.asked: list[tuple[str, str]] = []
+
+    def view(self):
+        return {"brief": "Returns desk for a shop.", "people": self.PEOPLE}
+
+    def call(self, tool, args=None):
+        if tool == "policy_list":
+            return {"pages": [{"id": "returns"}]}
+        if tool == "policy_read":
+            return {"page": {"title": "Returns", "text": self.PAGE}}
+        raise AssertionError(tool)
+
+    def ask_person(self, persona, question):
+        self.asked.append((persona, question))
+        for rid, exact in self.EXACT.items():
+            if f"rule {rid}" in question or f"For {rid}" in question:
+                if rid in self.OWNS.get(persona, set()):
+                    return {"answer": exact}
+                return {"answer": "Ask me about fees and refunds and I'll give you the exact "
+                                  "rule." if persona == "finn" else
+                        "Ask me about return windows and hand-offs."}
+        if "own" in question:
+            return {"answer": {"finn": "Ask me about fees and refunds and I'll give you the "
+                                       "exact rule.",
+                               "una": "Ask me about return windows and hand-offs.",
+                               "olga": "I want routine tickets closed."}[persona]}
+        return {"answer": "I want routine tickets closed."}
+
+
+def test_questions_are_targeted_owner_first_then_rule_by_rule(tmp_path):
+    client = RulesClient()
+    d = GenericDiscovery(client=client, conversations=tmp_path / "c.jsonl",
+                         run_dir=tmp_path / "w", run_id="r", order_id="o", product="p",
+                         client_name="Shop", chain=ModelChain([]))
+    d.run()
+    asked = client.asked
+    assert len(asked) <= MAX_QUESTIONS
+    # suggested first, then "what do you own" to every person
+    assert asked[0] == ("olga", "What matters most?")
+    assert [p for p, q in asked[1:4]] == ["olga", "finn", "una"] and \
+        all("own" in q for _, q in asked[1:4])
+    # each rule's exact text is asked of the person whose scope covers it, first time
+    first_asked = {}
+    for p, q in asked:
+        if "What exactly does your rule" in q:
+            first_asked.setdefault(q.split("rule ")[1][:2], p)
+    assert first_asked == {"A1": "una", "A2": "finn", "A3": "una"}
+    # a real answer is not asked again of someone else
+    assert sum("What exactly does your rule A3" in q for _, q in asked) == 1
+    # one question about each rule's number at its edge (count, money, days)
+    edge = [q for _, q in asked if q.startswith("For A")]
+    assert any("A3" in q and "count toward the 2" in q for q in edge)
+    assert any("A2" in q and "$6" in q for q in edge)
+    assert any("A1" in q and "day 30 itself" in q for q in edge)
+    # no checklist questions about a single ticket
+    assert not any(q.lower().startswith(("is the ", "does the ", "was the ")) for _, q in asked)
