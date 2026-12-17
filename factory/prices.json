@@ -1,4 +1,25 @@
 {
-  "_note": "USD per million tokens, per model. A model with no entry (or null prices) gets cost null in the ledger: never guessed. Fill from the provider's pricing page and name it in source. claude -p reports its own total_cost_usd, which is used as is.",
-  "models": {}
+  "_note": "USD per million tokens, per model, standard on-demand list prices (no batch, no cache discounts). A model with no entry (or null prices) gets cost null in the ledger: never guessed. claude -p reports its own total_cost_usd, which is used as is. Read 2026-12-17.",
+  "models": {
+    "openai/gpt-oss-120b": {
+      "input_per_mtok": 0.33,
+      "output_per_mtok": 0.71,
+      "source": "https://console.groq.com/docs/model/openai/gpt-oss-120b"
+    },
+    "openai/gpt-oss-20b": {
+      "input_per_mtok": 0.17,
+      "output_per_mtok": 0.36,
+      "source": "https://console.groq.com/docs/model/openai/gpt-oss-20b"
+    },
+    "claude-sonnet-5-5": {
+      "input_per_mtok": 2.0,
+      "output_per_mtok": 10.0,
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    "gemini-3.5-flash": {
+      "input_per_mtok": null,
+      "output_per_mtok": null,
+      "source": "not listed on https://aistudio.google.com/docs/pricing (2026-12-17); left null"
+    }
+  }
 }

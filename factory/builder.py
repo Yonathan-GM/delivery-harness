@@ -79,6 +79,25 @@ Re-read those rules in `mold.yaml` and `KIT_CONTRACT.md`, fix `product/policy.py
 """
 
 
+def compact_tools(tools: list[dict]) -> str:
+    """world-tools.json for the builder, kept small (the Pro limit is shared): one line
+    per tool with argument names and types, required ones, and a short description
+    only when it says more than the name."""
+    lines = []
+    for t in tools:
+        schema = t.get("inputSchema") or {}
+        props = schema.get("properties") or {}
+        row = {"name": t.get("name"),
+               "args": {k: (v.get("enum") or v.get("type") or "any") if isinstance(v, dict)
+                        else "any" for k, v in props.items()},
+               "required": schema.get("required") or []}
+        desc = str(t.get("description") or "")
+        if desc and desc != t.get("name"):
+            row["about"] = desc[:160]
+        lines.append(json.dumps(row, separators=(",", ":")))
+    return "[\n" + ",\n".join(lines) + "\n]\n"
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -140,8 +159,9 @@ class Builder:
                "--allowedTools", "Read", "Edit", "Write", "Glob", "Grep",
                "Bash(python -m pytest:*)", "Bash(python3 -m pytest:*)",
                "--settings", json.dumps(settings)]
-        if os.environ.get("HARNESS_BUILDER_MAX_USD"):
-            cmd += ["--max-budget-usd", os.environ["HARNESS_BUILDER_MAX_USD"]]
+        # Each claude -p call is capped (list-price dollars; on a Pro login it bounds the
+        # share of the limit). A build was $0.19, a fix round $0.13-0.15 in rehearsals.
+        cmd += ["--max-budget-usd", os.environ.get("HARNESS_BUILDER_MAX_USD", "0.40")]
         return cmd
 
     async def run_claude(self, cwd: Path, prompt: str, checks_dir: Path, timeout: float,
@@ -190,7 +210,7 @@ class Builder:
             samples[p.stem] = json.loads(p.read_text())
         repo.write({"BUILD.md": BUILD_MD,
                     "KIT_CONTRACT.md": (Path(REPO) / "apps" / "kit" / "CONTRACT.md").read_text(),
-                    "world-tools.json": json.dumps(tools, indent=2),
+                    "world-tools.json": compact_tools(tools),
                     **{f"samples/{k}.json": json.dumps(v, indent=2, default=str)
                        for k, v in samples.items()}})
         await asyncio.to_thread(repo.commit, f"#{issue} run {run_id}: builder inputs (task, "

@@ -80,8 +80,11 @@ Any client but Halden with a real (https) world. Phase 1 has about 60 minutes; b
 | change | `accept()` records the change's virtual time before `submit_order` answers; `factory/change.py` derives the next mold (model checked against the change text; regex for the approval limit), saved as the next named config that every version uses for tickets opened after the change; committed under a new issue; next version from that commit, switch, `report_change_live`, old version retired when idle. | `effective`, `repo`, `switch`, `report_change_live`, `retire` |
 
 `HARNESS_UNSEEN=stub` restores the stub product for unseen clients; `HARNESS_BUILDER=off` always
-uses the fallback desk. Model cost is taken from `factory/prices.json` (empty: no price is guessed,
-cost stays null) or, for Claude Code, from its own `total_cost_usd`.
+uses the fallback desk; `HARNESS_FORCE_GENERIC=1` sends every client, Halden included, down the
+unseen-client path (Halden's hand-built path stays the default). Each `claude -p` call is capped at
+`HARNESS_BUILDER_MAX_USD` (0.40, list-price dollars). Model cost is taken from `factory/prices.json`
+(published list prices, source URL per model; a model without a price stays null, never guessed)
+or, for Claude Code, from its own `total_cost_usd`.
 
 ## The desk kit (`apps/kit/`)
 

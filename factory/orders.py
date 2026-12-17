@@ -56,7 +56,15 @@ class OrderFailed(Exception):
     """A stage failed in an expected way: the order ends failed with this note."""
 
 
+def force_generic() -> bool:
+    """HARNESS_FORCE_GENERIC=1: every client, Halden included, goes the unseen-client way
+    (generic discovery, builder, examiner, gate, kit desk or fallback). Default off."""
+    return os.environ.get("HARNESS_FORCE_GENERIC", "").lower() in ("1", "true", "yes", "on")
+
+
 def is_halden(order: dict) -> bool:
+    if force_generic():
+        return False
     text = f"{order.get('client_name', '')} {order.get('request_text', '')}".lower()
     return "halden" in text
 
@@ -237,7 +245,9 @@ class Factory:
             if world_url_ok(world.get("mcp_url")) and \
                     os.environ.get("HARNESS_UNSEEN", "kit") != "stub":
                 self._stage(order, product_id, "analyse", t0, "kit",
-                            note="unseen client: generic discovery, kit product or fallback desk")
+                            note=("HARNESS_FORCE_GENERIC=1: treated as unseen; " if force_generic()
+                                  else "unseen client: ")
+                            + "generic discovery, kit product or fallback desk")
                 await kit_flow.new_product(self, order, product_id)
                 return
             self._stage(order, product_id, "analyse", t0, "stub", note=STUB_NOTES)

@@ -284,3 +284,16 @@ def test_a_builder_that_writes_nothing_still_leaves_a_gate_record(tmp_path, monk
     assert out["why"] == "builder wrote no product/policy.py"
     gate = json.loads((run_dir / "gate.json").read_text())
     assert gate["passed"] is False and gate["why"] == out["why"]
+
+
+def test_builder_inputs_stay_small_and_each_call_is_capped(tmp_path, monkeypatch):
+    """The Pro limit is shared: world tools go to the builder one compact line each,
+    and every claude -p call carries a budget cap (HARNESS_BUILDER_MAX_USD, default 0.40)."""
+    from factory.builder import Builder, compact_tools
+    out = compact_tools(SERVICE_TOOLS)
+    rows = json.loads(out)
+    assert [r["name"] for r in rows] == [t["name"] for t in SERVICE_TOOLS]
+    assert len(out) < len(json.dumps(SERVICE_TOOLS, indent=2))
+    monkeypatch.delenv("HARNESS_BUILDER_MAX_USD", raising=False)
+    cmd = Builder(None, tmp_path).claude_cmd("x", tmp_path / "checks", tmp_path)
+    assert cmd[cmd.index("--max-budget-usd") + 1] == "0.40"

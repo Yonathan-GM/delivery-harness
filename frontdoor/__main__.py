@@ -55,6 +55,10 @@ def main() -> None:
     factory = Factory(store, router, records=records, builder=builder)
     logging.getLogger("frontdoor").info("builder: %s", builder.describe() if builder else
                                         "off (unseen clients get the fallback desk)")
+    from factory.orders import force_generic
+    if force_generic():
+        logging.getLogger("frontdoor").info(
+            "HARNESS_FORCE_GENERIC=1: every client, Halden included, takes the unseen-client path")
     app = create_app(on_order=factory.handle, on_accept=factory.accept, store=store,
                      router=router)
 
