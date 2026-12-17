@@ -12,3 +12,4 @@ Written by the factory (factory/records.py) at each release.
 | halden-trail-5003d271 | 1.1.0 | v2 | 733a86d8413ace497c43d98c6c3aa269bfe72bef | 2026-12-16T08:18:04+00:00 | 2026-12-14T20:00:00Z | 01a27de9-3be6-7322-a5c9-a0930fe0a088 | halden-change-1 | change |  |
 | halden-trail-9d3c922a | 1.0.0 | v1 | 6ba5671d95b9a2e1995954a2ced42b7d8c592220 | 2026-12-16T09:24:51+00:00 | 2026-12-13T23:00:00Z | 01a27e26-e8a1-72d0-ae9b-7bc5e0e29443 | halden-order-1 | new_product |  |
 | halden-trail-9d3c922a | 1.1.0 | v2 | 6ba5671d95b9a2e1995954a2ced42b7d8c592220 | 2026-12-16T09:28:59+00:00 | 2026-12-14T20:00:00Z | 01a27e26-e8a1-72d0-ae9b-7bc5e0e29443 | halden-change-1 | change |  |
+| contract-check-shop-a6cf3373 | 1.0.0 | kit:fallback:v1 | b0aa4bdf327165b6205b4506e5ebfda256170266 | 2026-12-17T08:57:29+00:00 | 2026-01-05T09:00:00Z | 01a28336-94a0-71e9-a7cf-660ea52fe6d9 | check-order-1 | new_product | https://github.com/Yonathan-GM-bot/contract-check-shop-a6cf3373 |

@@ -1,0 +1,115 @@
+{
+  "constants": {},
+  "rules": [
+    {
+      "id": "refund-1",
+      "area": "refund",
+      "text": "Refund the amount the customer requests, but not more than the amount they actually paid.",
+      "sources": [
+        "q:refund-amounts-1"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "refund-2",
+      "area": "change",
+      "text": "Post every refund in #approvals channel.",
+      "sources": [
+        "order:check-change-1"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "change-check-change-1",
+      "area": "change order",
+      "text": "From now on, post every refund in #approvals too.",
+      "sources": [
+        "order:check-change-1"
+      ],
+      "status": "confirmed"
+    }
+  ],
+  "dropped": [],
+  "facts": {
+    "requested_amount": {
+      "type": "int",
+      "describe": "The refund amount the customer is asking for, expressed in cents"
+    },
+    "paid_amount": {
+      "type": "int",
+      "describe": "The amount the customer originally paid for the ticket, expressed in cents"
+    }
+  },
+  "actions": {
+    "refund": {
+      "tool": "payments_refund",
+      "money": true,
+      "describe": "Issue a credit for the calculated refund amount"
+    },
+    "reply": {
+      "tool": "helpdesk_reply",
+      "money": false,
+      "describe": "Send a message to the customer confirming the refund amount"
+    },
+    "get_ticket": {
+      "tool": "helpdesk_get_ticket",
+      "money": false,
+      "describe": "Retrieve ticket details including requested refund and payment info"
+    }
+  },
+  "deliveries": [
+    {
+      "kind": "ticket.created",
+      "does": "When a ticket is created, read the requested refund amount, compare it to the paid amount, issue a refund for the lesser of the two, and reply to the customer with the result.",
+      "sources": [
+        "q:refund-amounts-1"
+      ]
+    }
+  ],
+  "change_hints": [
+    "requested_amount",
+    "paid_amount"
+  ],
+  "open_questions": [
+    "How is the requested refund amount provided in the ticket (field name, format)?",
+    "How can the system retrieve the original paid amount for the ticket?"
+  ],
+  "product": "contract-check-shop-a6cf3373",
+  "client": "Contract check shop",
+  "run_id": "01a28336-94a0-71e9-a7cf-660ea52fe6d9",
+  "order_id": "check-order-1",
+  "built_at": "2026-12-17T08:57:06+00:00",
+  "built_by": "factory/generic_discovery.py: model draft checked by code",
+  "conversation": "01a28336-94a0-71e9-a7cf-660ea52fe6d9.jsonl",
+  "questions_asked": 26,
+  "people": [
+    {
+      "id": "sam",
+      "display_name": "Sam · Shop owner",
+      "role": "shop-owner"
+    }
+  ],
+  "approval": {
+    "limit_cents": null,
+    "status": "default",
+    "reason": "no answer or page stated an approval limit: every refund and credit waits for approval (the safe side)",
+    "channel": "approvals",
+    "channel_status": "default",
+    "channel_reason": "no channel named; the guide's generic approvals channel"
+  },
+  "defaults": [],
+  "changes": [
+    {
+      "order_id": "check-change-1",
+      "text": "From now on, post every refund in #approvals too.",
+      "at": "2026-12-17T08:57:42+00:00",
+      "diff": {
+        "constants": {},
+        "rules": [
+          "refund-2"
+        ],
+        "parsed_by": "model"
+      }
+    }
+  ]
+}
