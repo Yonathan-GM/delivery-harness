@@ -1,0 +1,126 @@
+"""Builder + examiner on Brindle Bowl: cases from the mold run black-box through the
+kit; money cases run three times; planted bugs; checks kept out of the builder."""
+import asyncio
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from apps.kit import mold as moldlib
+from factory.builder import Builder
+from factory.examiner import mutate, run_cases, validate_cases
+from factory.product_repo import ProductRepo
+from factory.records import Records
+from tests.fakeclient.clients import FakeChain
+from tests.fakeclient.world import SERVICE_TOOLS
+
+PRODUCT = Path(__file__).parent / "fakeclient" / "product"
+MOLD = moldlib.load(PRODUCT / "mold.yaml")
+
+
+def order_of(oid, day, price=4500, lid="L1"):
+    return {"orders_get": {"order_id": oid, "customer_id": "cus-1", "delivered_on": day,
+                           "lines": [{"line_id": lid, "paid": price, "remaining": price}]}}
+
+
+CASES = {"cases": [
+    {"id": "b1-day1", "rule": "B1", "ticket": "box damaged", "today": "2027-01-11",
+     "facts": {"intent": "damaged_box"}, "world": order_of("BB-1", "2027-01-10"),
+     "expect": {"money_cents": 4500, "tools": ["payments_refund"]}},
+    {"id": "b1-day2", "rule": "B1", "ticket": "box damaged", "today": "2027-01-12",
+     "facts": {"intent": "damaged_box"}, "world": order_of("BB-1", "2027-01-10"),
+     "expect": {"money_cents": 4500}},
+    {"id": "b1-day3", "rule": "B1", "ticket": "box damaged", "today": "2027-01-13",
+     "facts": {"intent": "damaged_box"}, "world": order_of("BB-1", "2027-01-10"),
+     "expect": {"money_cents": 2250, "tools": ["payments_issue_credit"]}},
+    {"id": "b2-over", "rule": "B2", "ticket": "box damaged", "today": "2027-01-11",
+     "facts": {"intent": "damaged_box"}, "world": order_of("BB-2", "2027-01-10", 7500),
+     "expect": {"approval": True, "held_money_cents": 7500}},
+    {"id": "b4-health", "rule": "B4", "ticket": "I got sick", "today": "2027-01-11",
+     "facts": {"intent": "damaged_box", "health_issue": True},
+     "world": order_of("BB-1", "2027-01-10"), "expect": {"to_person": True, "no_money": True}},
+    {"id": "b3-skip", "rule": "B3", "ticket": "skip next week", "today": "2027-01-11",
+     "facts": {"intent": "skip"}, "world": {}, "expect": {"no_money": True}},
+    {"id": "bad-rule", "rule": "Z9", "ticket": "x", "today": "2027-01-11", "facts": {},
+     "world": {}, "expect": {"no_money": True}},
+    {"id": "bad-expect", "rule": "B1", "ticket": "x", "today": "2027-01-11", "facts": {},
+     "world": {}, "expect": {"money_cents": 12.5}},
+]}
+
+
+def test_cases_are_validated_against_the_mold():
+    cases = validate_cases(CASES, MOLD)
+    assert [c["id"] for c in cases] == ["b1-day1", "b1-day2", "b1-day3", "b2-over",
+                                        "b4-health", "b3-skip"]
+
+
+def test_reference_product_passes_and_money_cases_run_three_times():
+    report = run_cases(PRODUCT, validate_cases(CASES, MOLD), SERVICE_TOOLS)
+    assert report.passed, [vars(r) for r in report.results if not r.passed]
+    assert {r.id: r.runs for r in report.results}["b1-day1"] == 3
+    assert {r.id: r.runs for r in report.results}["b4-health"] == 1
+
+
+def test_planted_bugs_are_caught():
+    bugs = mutate(PRODUCT, validate_cases(CASES, MOLD), SERVICE_TOOLS)
+    assert [b["bug"] for b in bugs] == ["flip", "shift", "negate"]
+    assert all(b["planted"] and b["caught"] for b in bugs), bugs
+    assert bugs[0]["where"].startswith("product/policy.py:")
+
+
+def _builder(tmp_path, monkeypatch, mode="good"):
+    monkeypatch.setenv("HARNESS_CLAUDE_BIN", str(tmp_path / "claude"))
+    script = tmp_path / "claude"
+    script.write_text(f"#!/bin/sh\nexec {sys.executable} "
+                      f"{Path(__file__).parent / 'fakeclient' / 'fake_claude.py'} \"$@\"\n")
+    script.chmod(0o755)
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", mode)
+    for k in ("HARNESS_GITHUB_TOKEN", "SIMHOURS_GIT_REMOTE"):
+        monkeypatch.delenv(k, raising=False)
+    (tmp_path / "records" / "checks").mkdir(parents=True)
+    records = Records(tmp_path / "records")
+    work = tmp_path / "work"
+    run_dir = work / "run-b"
+    (run_dir / "samples").mkdir(parents=True)
+    (run_dir / "world-tools.json").write_text(json.dumps({"tools": SERVICE_TOOLS}))
+    (run_dir / "samples" / "orders_get.json").write_text(json.dumps(order_of("BB-1",
+                                                                             "2027-01-10")))
+    repo = ProductRepo(work, "prod-b", "brindle-bowl-test")
+    repo.ensure()
+    repo.write({"mold.yaml": moldlib.dump(MOLD)})
+    repo.commit("#1 run run-b: mold")
+    import factory.builder as fb
+    monkeypatch.setattr(fb, "examiner_chain", lambda: FakeChain({"examiner": CASES}))
+    return Builder(records, work), repo, records, run_dir
+
+
+def test_builder_gate_passes_and_checks_stay_out(tmp_path, monkeypatch):
+    b, repo, records, run_dir = _builder(tmp_path, monkeypatch)
+    out = asyncio.run(b.build({"order_id": "o-b", "run_id": "run-b"}, "prod-b", repo, MOLD, 1))
+    assert out.get("sha"), out
+    log = subprocess.run(["git", "log", "--format=%an|%s"], cwd=repo.path, capture_output=True,
+                         text=True).stdout.splitlines()
+    assert log[0].startswith("trp2-harness-bot|#1 run run-b: policy and actions by claude-code")
+    gate = json.loads((run_dir / "gate.json").read_text())
+    assert gate["passed"] and not gate["checks_inside_builder_cwd"]
+    assert gate["checks_sha256_written"] == gate["checks_sha256_after_gate"]
+    assert not list(repo.path.rglob("cases.json"))
+    assert json.loads((run_dir / "mutations.json").read_text())[0]["caught"]
+    stages = {r["stage"]: r for r in records.ledger()}
+    assert stages["build"]["cost_usd"] == 0.42 and stages["build"]["tokens"] == 1500
+    assert stages["build"]["model"] == "claude-sonnet-5-5"
+    assert stages["mutate"]["outcome"] == "3/3 caught"
+    assert "built product prod-b" in (tmp_path / "records" / "checks" / "MUTATIONS.md").read_text()
+    cmd = b.claude_cmd("x", run_dir / "checks")
+    settings = json.loads(cmd[cmd.index("--settings") + 1])
+    assert any(str((run_dir / "checks").resolve()) in d for d in settings["permissions"]["deny"])
+    assert "Bash(python -m pytest:*)" in cmd and "--setting-sources" in cmd
+
+
+def test_builder_with_a_bug_is_not_released(tmp_path, monkeypatch):
+    b, repo, records, run_dir = _builder(tmp_path, monkeypatch, mode="broken")
+    out = asyncio.run(b.build({"order_id": "o-b", "run_id": "run-b"}, "prod-b", repo, MOLD, 1))
+    assert "examiner gate failed" in out["why"] and "B1" in out["why"]
+    assert any(r["stage"] == "build-fix" for r in records.ledger())

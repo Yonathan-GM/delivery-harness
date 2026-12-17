@@ -16,7 +16,7 @@ from . import REPO
 # ignores them; any other uncommitted change blocks a release.
 # Written by runs, not code: never a reason for the gate to refuse a release.
 RECORD_PATHS = ("RELEASES.md", "ledger/", "deliveries/", "conversations/", "mold/",
-                "docs/world-samples/")
+                "docs/world-samples/", "checks/MUTATIONS.md")
 
 RELEASES_HEADER = (
     "# Releases\n\n"

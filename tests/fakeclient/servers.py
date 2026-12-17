@@ -119,6 +119,9 @@ def decide_ticket(b: dict) -> dict:
 
 def answer(system: str, user: str) -> dict:
     b = blocks(user)
+    if "You are the examiner" in system:
+        from tests.test_builder import CASES
+        return {"cases": [c for c in CASES["cases"] if c["rule"] in ("B1", "B2", "B4")]}
     if "plan requirement interviews" in system:
         return {"areas": [{"id": "damaged", "group": "care", "question": "What do we do with "
                            "damaged or spoiled boxes, by day since delivery?"},

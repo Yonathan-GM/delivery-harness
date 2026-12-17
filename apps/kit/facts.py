@@ -150,7 +150,7 @@ class FactsReader:
         self.schema = schema_of(mold)
         providers = providers_from_env()
         self.chain = chain if chain is not None else (
-            ModelChain(providers, budget=reading_window(), user_agent="trp2-kit-reader/1",
+            ModelChain(providers, budget=max(reading_window(), 20.0), user_agent="trp2-kit-reader/1",
                        record=self._record) if providers else None)
         self.prompt = system_prompt(mold, self.schema)
         self.prompt_id = hashlib.sha256(self.prompt.encode()).hexdigest()[:12]

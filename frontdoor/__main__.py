@@ -48,7 +48,13 @@ def main() -> None:
     from .store import Store
 
     store, router = Store(settings.db_path), Router()
-    factory = Factory(store, router)
+    from factory.builder import make_builder
+    from factory.records import Records
+    records = Records()
+    builder = make_builder(records, settings.workdir)
+    factory = Factory(store, router, records=records, builder=builder)
+    logging.getLogger("frontdoor").info("builder: %s", builder.describe() if builder else
+                                        "off (unseen clients get the fallback desk)")
     app = create_app(on_order=factory.handle, on_accept=factory.accept, store=store,
                      router=router)
 

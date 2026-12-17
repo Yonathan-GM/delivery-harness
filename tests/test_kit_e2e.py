@@ -5,6 +5,8 @@ repo is a local bare repository."""
 import json
 import os
 import subprocess
+import sys
+from pathlib import Path
 
 os.environ.setdefault("SIMHOURS_SECRET", "test-secret")
 os.environ.setdefault("SIMHOURS_SIGNING_SECRET", "test-secret")
@@ -28,7 +30,7 @@ V0 = "2027-01-11T09:00:00Z"
 
 
 class BrindleRun:
-    def __init__(self, tmp_path):
+    def __init__(self, tmp_path, builder=False):
         self.tmp = tmp_path
         self.world = FakeClientWorld()
         w = self.world
@@ -58,6 +60,9 @@ class BrindleRun:
                                records=self.records,
                                gate=Gate(checks_cmd=["true"], allow_dirty=True),
                                repo_url="https://example.invalid/harness", drain_timeout=20)
+        if builder:
+            from factory.builder import Builder
+            self.factory.builder = Builder(self.records, tmp_path / "work")
         app = create_app(on_order=self.factory.handle, on_accept=self.factory.accept,
                          store=self.store, router=self.router)
         port = free_port()
@@ -188,3 +193,36 @@ def _run(run: BrindleRun):
     r5 = run.deliver(pid, "ticket.created", {"ticket_id": "T5"}, "2027-01-11T12:30:00Z", "r5")
     assert r5["status"] == "deferred" and r5["served_by_version"] == "1.1.0"   # $45 > $40
     assert list(run.factory.deployer.running[pid]) == ["1.1.0"]
+
+
+def test_unseen_client_built_by_the_builder(tmp_path, env):
+    """C: the builder (a fake claude binary) writes the product, the examiner's
+    cases (from the scripted model) gate it, and 1.0.0 runs the built product."""
+    script = tmp_path / "claude"
+    script.write_text(f"#!/bin/sh\nexec {sys.executable} "
+                      f"{Path(__file__).parent / 'fakeclient' / 'fake_claude.py'} \"$@\"\n")
+    script.chmod(0o755)
+    env.setenv("HARNESS_CLAUDE_BIN", str(script))
+    run = BrindleRun(tmp_path, builder=True)
+    env.setenv("READER_CHAIN", "primary:fake-model")
+    env.setenv("READER_BASE_URL", run.model_url)
+    env.setenv("READER_API_KEY", "fake-key")
+    try:
+        pid = call(run.url, "submit_order", {
+            "order_id": "bb-order-2", "run_id": "bb-run-2", "kind": "new_product",
+            "client_name": "Brindle Bowl", "request_text": "A support desk.",
+            "world": run.world_arg(), "virtual_now": V0})["product_id"]
+        run.wait("bb-order-2")
+        stages = {r["stage"]: r for r in run.records.ledger()}
+        assert stages["examiner-gate"]["outcome"] == "passed", stages["examiner-gate"]
+        assert "fallback" not in stages and stages["build"]["cost_usd"] == 0.42
+        repo = run.tmp / "work" / "products" / pid / "repo"
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True,
+                              text=True).stdout.strip()
+        assert run.world.releases[0]["commit_sha"] == head
+        assert "kit:product:v1" in (run.tmp / "records" / "RELEASES.md").read_text()
+        r1 = run.deliver(pid, "ticket.created", {"ticket_id": "T1"}, "2027-01-11T10:00:00Z",
+                         "r1")
+        assert r1["status"] == "handled" and run.world.money() == [("payments_refund", 4500)]
+    finally:
+        run.close()
