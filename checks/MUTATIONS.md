@@ -231,3 +231,21 @@ Replanted on the same build where the cases run (lines traced while the cases ru
 
 Result: the window edge bug from round 1 is now caught; the remaining misses are in lookup and
 error-handling code whose result the examiner's cases do not depend on.
+
+## 2026-12-17 — meal-box test client through the real factory path (builder inside the harness repo)
+
+Real `claude -p` (claude-sonnet-5-5, $0.19, 58 s) built the Brindle Bowl product with its working
+copy at `work/rehearsal-mealbox-144137/work/products/brindle-bowl-f7cae52b/repo` (inside the
+harness repo). Examiner: the scripted fake model's 9 cases (all edges). Gate 9/9, money cases run
+3 times; product commit 005c1ea released as 1.0.0 `kit:product:v1`. The run before this one
+refused the same kind of build: its policy returned `request_approval` and the refund together,
+and the kit guard let the money move; fixed in ce5114f (apps/kit/product.py guard, test
+`test_guard_holds_money_even_when_the_policy_asks_for_approval_itself`).
+
+| # | Bug planted | Where (built product) | Caught by |
+|---|---|---|---|
+| 1 | comparison flipped | product/policy.py:27 | CAUGHT: b1-day1, b1-day2, b1-day3 |
+| 2 | constant + 1 (day window) | product/policy.py:67 | CAUGHT: b1-day3 (edge case) |
+| 3 | condition negated | product/policy.py:27 | CAUGHT: b1-day1, b1-day2, b1-day3 |
+
+Result: 3/3 caught.
