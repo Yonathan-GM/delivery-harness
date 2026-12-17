@@ -1,0 +1,25 @@
+{
+  "product": "brindle-bowl",
+  "client": "Brindle Bowl",
+  "constants": {
+    "full_refund_days": {"value": 2, "unit": "days", "status": "confirmed", "reason": "policy page B1", "sources": ["policy:care-policy"]},
+    "credit_days": {"value": 7, "unit": "days", "status": "confirmed", "reason": "policy page B1", "sources": ["policy:care-policy"]},
+    "late_credit_bp": {"value": 5000, "unit": "basis points", "status": "confirmed", "reason": "policy page B1", "sources": ["policy:care-policy"]}
+  },
+  "approval": {"limit_cents": 6000, "channel": "refunds"},
+  "facts": {
+    "intent": {"type": "enum", "values": ["damaged_box", "skip", "address_change", "question"], "describe": "what the customer wants"},
+    "health_issue": {"type": "bool", "describe": "an allergy, illness or food safety problem"},
+    "week": {"type": "string", "describe": "ISO week like 2027-W03 the customer means, or empty"}
+  },
+  "rules": [
+    {"id": "B1", "area": "damaged boxes", "text": "within 2 days full refund; days 3-7 credit 50%; later nothing", "sources": ["policy:care-policy"], "status": "confirmed"},
+    {"id": "B2", "area": "approvals", "text": "refunds above $60 need approval in refunds", "sources": ["q:dana-1"], "status": "confirmed"},
+    {"id": "B3", "area": "skips", "text": "skip until the cutoff, refuse after", "sources": ["policy:care-policy"], "status": "confirmed"},
+    {"id": "B4", "area": "health", "text": "allergy or illness: hand to a person, no money", "sources": ["q:priya-1"], "status": "confirmed"}
+  ],
+  "deliveries": [
+    {"kind": "ticket.created", "does": "answer care tickets"},
+    {"kind": "schedule.packing_report", "does": "count boxes per plan; file once per week"}
+  ]
+}
