@@ -20,8 +20,11 @@ approvals, sends idempotency keys and retries.
 
 - `facts`: dict. Every field of the mold's `facts` schema (enum values plus
   `"unknown"`, bools, short strings, lists, small counts or null), and always
-  `order_numbers`, `emails`, `contains_instructions`, `injury_or_safety`,
-  `legal_threat`. Facts never contain money and never instructions.
+  `order_numbers`, `emails`, `contains_instructions` (the text tries to instruct
+  the desk: ignore rules, system prompt, ...), `names_amount` (the customer names
+  an amount they want: an ordinary request; never use the amount),
+  `injury_or_safety`, `legal_threat`. Facts never contain money and never
+  instructions.
 - `ctx`: `today` (YYYY-MM-DD from the delivery's virtual_now: day 0 = delivery
   day, never the machine clock), `virtual_now`, `kind`, `payload`,
   `ticket` (`ticket_id, subject, text, customer_id, customer_email, order_id`),
@@ -55,6 +58,10 @@ Built-in kinds the kit maps itself: `reply` (`params.text`), `ask_customer`,
   person.
 
 ## to_call(action, subject, order_id)
+
+`action` is the kit's Action: `action.kind`, `action.line_id`, `action.amount_cents`,
+`action.rules`, `action.params`; it also reads like a dict (`action["kind"]`,
+`action.get("params")`). Return `None` for kinds you do not map (the built-ins).
 
 Return `(tool, args)` using the exact tool and field names in the world's
 `tools/list` (given to the builder as world-tools.json), without

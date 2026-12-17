@@ -29,6 +29,16 @@ class Action:
         if self.amount_cents < 0:
             raise ValueError("amount_cents cannot be negative")
 
+    # Readable as a dict too (action["kind"], action.get("params")): products and
+    # builders treat actions either way.
+    def get(self, key: str, default=None):
+        return getattr(self, key, default)
+
+    def __getitem__(self, key: str):
+        if key not in self.__dataclass_fields__:
+            raise KeyError(key)
+        return getattr(self, key)
+
 
 @dataclass
 class Decision:

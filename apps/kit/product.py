@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import importlib.util
 import json
 import logging
 import os
@@ -125,10 +126,19 @@ def load_product(product_dir: str | Path):
     """(mold, policy module, actions module or None) from a product directory."""
     product_dir = Path(product_dir).resolve()
     mold = moldlib.load(product_dir / "mold.yaml")
-    if str(product_dir) not in sys.path:
-        sys.path.insert(0, str(product_dir))
     for name in [m for m in sys.modules if m == "product" or m.startswith("product.")]:
         del sys.modules[name]     # a fresh import per product dir (tests load several)
+    # The package is loaded from this directory, never found on sys.path: a copy
+    # loaded earlier (a mutant, another product) cannot stand in for it.
+    pkg_dir = product_dir / "product"
+    init = pkg_dir / "__init__.py"
+    spec = importlib.util.spec_from_file_location(
+        "product", init if init.exists() else None, submodule_search_locations=[str(pkg_dir)])
+    pkg = importlib.util.module_from_spec(spec)
+    sys.modules["product"] = pkg
+    if init.exists():
+        spec.loader.exec_module(pkg)
+    importlib.invalidate_caches()
     policy = importlib.import_module("product.policy")
     try:
         actions = importlib.import_module("product.actions")
@@ -176,7 +186,14 @@ class ProductDesk(BaseDesk):
         if action.kind.startswith("call:"):    # a direct world call (fallback desk, kit jobs)
             return action.params["tool"], dict(action.params.get("args") or {})
         if self.actions_mod is not None and hasattr(self.actions_mod, "to_call"):
-            got = self.actions_mod.to_call(action, subject, order_id)
+            try:
+                got = self.actions_mod.to_call(action, subject, order_id)
+            except Exception:
+                if action.kind not in BUILTIN_KINDS:
+                    raise
+                log.exception("product to_call failed for built-in %s; kit mapping used",
+                              action.kind)
+                got = None
             if got:
                 return got
         spec = (self.mold.get("actions") or {}).get(action.kind)

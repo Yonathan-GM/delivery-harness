@@ -1,8 +1,10 @@
 # TRP2 Week 2 – Delivery harness
 
-Status: **step 3 – the factory** deploys the Halden Trail refund desk (step 2) behind the front door
-(step 1) as one process per version, and ships change orders while traffic keeps flowing.
-Discovery and code generation are hooks for now.
+Status: **step 7 – unknown clients.** The factory takes an order from a client it has never seen:
+generic discovery writes a mold, the harness makes the client's product repository, Claude Code
+(headless) builds the product on the desk kit, a different model writes the checks that gate it, and
+a guarded fallback desk is released when the build fails or runs out of time. Halden Trail (step 2)
+runs on the same kit. Change orders go live while traffic keeps flowing.
 
 ## Run it
 
@@ -62,14 +64,56 @@ Additions to `frontdoor/` for this step: the router counts in-flight forwards an
 version; the store has a `deployments` table; `Tools`/`create_app` accept an optional `on_accept` hook;
 `__main__` wires the factory and restart recovery. Existing behaviour is unchanged.
 
+## Unseen clients (`factory/kit_flow.py`)
+
+Any client but Halden with a real (https) world. Phase 1 has about 60 minutes; budgets are env vars.
+
+| Stage | What happens | Ledger row |
+|---|---|---|
+| discover | `factory/generic_discovery.py`: `view`, `policy_list`/`policy_read` (pages to `work/<run>/policy/`), read-tool samples from the practice copy (`work/<run>/samples/`), each person's suggested questions first, then one question per rule area routed by role, deflections followed once, at most 48 questions within `HARNESS_DISCOVERY_BUDGET_S` (600). The model chain lists the areas and drafts the mold; code keeps only what cites a real question or page, marks numbers absent from their source `unverified`, and marks every default with its reason. Q&A in `conversations/<run_id>.jsonl`, mold in `mold/<slug>.yaml`. | `discover` (model, tokens, cost) |
+| repo | `factory/product_repo.py`: the client's repository, made by the harness: `SIMHOURS_GIT_REMOTE` in the sandbox, else a GitHub repo under the bot account (`HARNESS_GITHUB_TOKEN`, `HARNESS_GITHUB_OWNER`), else a local bare repo. An issue per order; commits are by `trp2-harness-bot` and name the issue and run (`#1 run <run_id>: ...`). The mold + `desk.json` commit is already a releasable fallback. | `repo` |
+| build | `factory/builder.py`: `claude -p` (model `HARNESS_BUILDER_MODEL`, default sonnet) in the product repo writes `product/policy.py`, `product/actions.py` and tests from `BUILD.md`, the kit contract, the world's tools and the samples. Budget `HARNESS_BUILD_BUDGET_S` (1500) + `HARNESS_GATE_BUDGET_S` (600), never past phase 1 (`HARNESS_PHASE1_BUDGET_S`, 3300). | `build`, `build-fix` (claude's own cost and tokens) |
+| examine + gate | `factory/examiner.py`: the reader chain (`EXAMINER_CHAIN`, never Claude) writes cases from the mold only; held in memory until the builder exits, then written to `work/<run>/checks/cases.json`, outside the builder's working copy. Every rule needs a case; every case runs through the kit's real desk; money cases run three times. One fix round tells the builder only the failing rule ids. `work/<run>/gate.json` records how the checks were kept out. | `examine`, `examiner-gate` |
+| mutate | Three bugs planted in a copy of the built policy and rerun against the cases: `work/<run>/mutations.json`, `checks/MUTATIONS.md`. | `mutate` |
+| fallback | When there is no builder, or the build fails, goes over budget or fails the gate: `apps/kit/fallback.py` (below). | `fallback` (with the reason) |
+| deploy | 1.0.0 from a clean checkout of the product commit (`work/products/<id>/releases/<version>`), `python -m apps.kit`; `mark_build_complete` with the product repo's commit and URL; `RELEASES.md` row with the repo. | `gate`, `deploy`, `mark_build_complete` |
+| change | `accept()` records the change's virtual time before `submit_order` answers; `factory/change.py` derives the next mold (model checked against the change text; regex for the approval limit), saved as the next named config that every version uses for tickets opened after the change; committed under a new issue; next version from that commit, switch, `report_change_live`, old version retired when idle. | `effective`, `repo`, `switch`, `report_change_live`, `retire` |
+
+`HARNESS_UNSEEN=stub` restores the stub product for unseen clients; `HARNESS_BUILDER=off` always
+uses the fallback desk. Model cost is taken from `factory/prices.json` (empty: no price is guessed,
+cost stays null) or, for Claude Code, from its own `total_cost_usd`.
+
+## The desk kit (`apps/kit/`)
+
+What every product shares; `apps/kit/CONTRACT.md` is the interface a product (and the builder) follows.
+
+| File | What it does |
+|---|---|
+| `world.py` | MCP client, Sim Hours answer unwrapping, in-band errors, retries (`RetryingWorld`), `ArgAdapter` over any ops table, `ops_from_tools` (tool names straight from `tools/list`), `McpWorld`. |
+| `state.py` | Shared SQLite per product: decisions, approvals, early decisions, settlements, done actions (by idempotency key), policy changes by opened time, named configs, reader cache, model calls. |
+| `desk.py` | `BaseDesk`: executor with deterministic idempotency keys (money: product:subject:line:kind), clear-success rule for money, approval hold/decide (deduplicated, reordered decisions kept), stale-approval poll, settlements. |
+| `product.py` | `ProductDesk`: mold + `policy.py` + `actions.py`; reads the ticket, facts (`facts.py`, from the mold's schema), world reads (`gather.py`), decides, enforces the approval limit in code (`guard`), runs; `schedule.*` jobs once per job + period. |
+| `fallback.py` | The guarded fallback desk: a model proposes actions; code allows only known kinds and write tools, money only with amounts the world's data backs, above the limit only after approval; safety/health/legal, low confidence or no model -> a person. |
+| `jobs.py` | Default job handlers: `packing_report` (cutoffs, subscriptions, boxes per plan, filed once per week). |
+| `reader.py`, `facts.py` | The model chain (providers, budgets, 429/5xx handling, usage) and the schema-driven facts reader. |
+| `service.py`, `run.py`, `__main__.py` | `POST /deliver`, `GET /health`; `python -m apps.kit` with `KIT_*` env from the deployer. |
+
+Tests use Brindle Bowl (`tests/fakeclient/`), an invented meal-box subscription client on the guide's
+generic tools: `tests/test_kit_product.py`, `test_fallback_desk.py`, `test_generic_discovery.py`,
+`test_builder.py` and `test_kit_e2e.py` (front door -> factory -> app processes -> fake MCP world and
+a scripted fake model, with a change order while live).
+
 ## Stub product (`apps/stub/`)
 
-For clients we have no builder for (e.g. factory-contract-check). `POST /deliver` answers every
+For clients without a real world (the contract check's synthetic URL). `POST /deliver` answers every
 delivery, `schedule.*` jobs included, `{"status": "handled", "summary": "stub product <version>:
 <kind> received; no action taken"}`; `GET /health`. It has no world client: it never moves money or
 calls a world service, and reads nothing from the payload but the kind.
 
 ## Halden Trail refund desk (`apps/halden/`)
+
+Rebuilt on the kit: its desk, state, model chain and service are `apps/kit`'s; `actions.py` maps
+its actions to world calls; `policy.py`, the keyword reader and the world adapters stay Halden's.
 
 One version = one process serving `POST /deliver` and `GET /health`:
 `HALDEN_VERSION=1.0.0 PORT=9001 uv run python -m apps.halden`.
@@ -119,5 +163,16 @@ resume, version switch, follow-up messages, injection, v2).
 Planted bugs used to test the checks, and which test caught each, are recorded in
 `checks/MUTATIONS.md` (append-only, dated).
 
+## Coding harnesses and models
+
+| Role | Harness | Model (default; env) |
+|---|---|---|
+| Builder | Claude Code, headless (`claude -p`) | `sonnet` (`HARNESS_BUILDER_MODEL`); in the sandbox through `SIMHOURS_MODEL_ANTHROPIC_BASE_URL` |
+| Examiner | the harness's model chain (`apps/kit/reader.py`) | `EXAMINER_CHAIN`, else the reader chain (`READER_CHAIN`: e.g. Groq `openai/gpt-oss-120b`, then Gemini) |
+| Discovery areas, mold draft, change parsing | the model chain | the reader chain |
+| Ticket facts, fallback proposals (in the apps) | the model chain | the reader chain; the sandbox's `SIMHOURS_MODEL_OPENAI_BASE_URL` first when set |
+
 ## Credits
 The MCP JSON-RPC handling is written by hand on Starlette and Uvicorn (open source).
+The kit, generic discovery, builder, examiner and fallback desk (step 7) were written for this
+project with Claude Code.

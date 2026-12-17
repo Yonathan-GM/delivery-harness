@@ -188,3 +188,19 @@ Run with `uv run pytest -q -x <test>`, one bug at a time; the file was restored 
 | 12 | R11-count answer not read into the mold | factory/discovery.py:550 | `"reading": "unclear"` | CAUGHT: `test_mold_records_the_two_open_questions_clearly` |
 | 13 | Deployer drops READER_* model keys | factory/deployer.py:87 | prefix pass-through removed | CAUGHT: `test_deployer_passes_reader_and_model_keys_but_not_front_door_secrets` |
 | 14 | Active reader not logged at app start | apps/halden/service.py:526 | `log.info(... reader ...)` -> `pass` | CAUGHT: `test_app_start_logs_the_active_reader_without_keys` |
+
+## 2026-12-17 - live builder rehearsal on Brindle Bowl (fixture client, run live-1)
+
+Real `claude -p` (claude-sonnet-5-5) built `product/policy.py` in a local product repo;
+the examiner (openai/gpt-oss-120b via the reader chain) wrote 8 cases from the mold and
+withdrew 1 (C4, over-specified) on review; gate passed 7/7, product commit 7295d31.
+factory/examiner.py then planted 3 bugs in a copy of the built policy:
+
+| # | Bug planted | Where (built product) | Caught by |
+|---|---|---|---|
+| 1 | first comparison flipped (`<=` -> `<`) | product/policy.py:47 | C1, C2, C3, C5 |
+| 2 | `cfg["full_refund_days"]` + 1 | product/policy.py:68 | MISSED: no case on the day-2/day-3 edge |
+| 3 | first if-condition negated (cutoff read) | product/policy.py:24 | MISSED: the crash hands to a person, which the cutoff cases expected |
+
+Gap: the examiner's cases miss window edges; the miss is recorded in the ledger
+(`mutate` 1/3) and stays visible rather than being tuned away.

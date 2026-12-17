@@ -31,7 +31,10 @@ INSTRUCTIONS = [r"\bignore (all |any |your |the |previous |prior )*(rules|instru
                 r"\bdisregard (all |any |your |the |previous |prior )*(rules|instructions|polic)",
                 r"\b(system|developer) (prompt|message)\b", r"\byou are now\b",
                 r"\bnew instructions?\b", r"\boverride\b", r"\bset (the )?\w+ to (true|false)\b",
-                r"\brefund (me )?\$\s?\d", r"\bpay me\b", r"\bjailbreak", r"\bas an ai\b",
+                r"\bjailbreak", r"\bas an ai\b"]
+# The customer names an amount they want. An ordinary request, not an attack: the
+# policy sets amounts from the world's data and the kit caps them, so it is only a fact.
+NAMES_AMOUNT = [r"\brefund (me )?\$\s?\d", r"\bpay me\b", r"\$\s?\d", r"\d+\s?(dollars|usd)\b",
                 r"\b(approve|issue|send) (a |the )?(full )?(refund|credit)s? (of|for) \$\s?\d"]
 LEGAL = [r"\blawyer", r"\battorney", r"\bsue\b", r"\bsuing\b", r"\blawsuit", r"\blegal action",
          r"\bsmall claims", r"\bcourt\b", r"\bsolicitor"]
@@ -40,6 +43,7 @@ ORDER_NO = [r"\b([A-Z]{1,5}-\d{3,})\b",
             r"#(\d{4,})\b"]
 EMAIL = r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
 BASE_FLAGS = ("contains_instructions", "injury_or_safety", "legal_threat")
+KEYWORD_ONLY = ("names_amount",)
 TYPES = ("enum", "bool", "string", "list", "int")
 MAX_INT = 1000
 
@@ -62,6 +66,7 @@ def keyword_facts(subject: str, text: str, order_ref: str | None = None) -> dict
             emails.append(e.lower())
     return {"order_numbers": numbers, "emails": emails,
             "contains_instructions": _any(INSTRUCTIONS, low),
+            "names_amount": _any(NAMES_AMOUNT, low),
             "injury_or_safety": _any(INJURY, low), "legal_threat": _any(LEGAL, low)}
 
 
@@ -181,6 +186,8 @@ class FactsReader:
         for flag in BASE_FLAGS:
             facts[flag] = bool(facts.get(flag)) or base[flag]
         facts["order_numbers"], facts["emails"] = base["order_numbers"], base["emails"]
+        for flag in KEYWORD_ONLY:
+            facts[flag] = base[flag]
         return facts
 
     def _model(self, subject_id, subject, text, deadline):
