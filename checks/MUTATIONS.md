@@ -204,3 +204,30 @@ factory/examiner.py then planted 3 bugs in a copy of the built policy:
 
 Gap: the examiner's cases miss window edges; the miss is recorded in the ledger
 (`mutate` 1/3) and stays visible rather than being tuned away.
+
+## 2026-12-17 - live round 2 on Brindle Bowl (fixture client): boundary cases
+
+The examiner must now cover every numeric constant's edges: last value inside and first value
+outside (`full_refund_days` day 2/3, `credit_days` day 7/8, `approval_limit_cents` 6000/6001).
+Code finds the edge a case tests from its own dates, amounts and expectation (a hand-off case
+does not count; day and money edges need a money expectation) and asks again for missing edges.
+Real `claude -p` (claude-sonnet-5-5) built the product; examiner openai/gpt-oss-120b wrote 13
+cases (all six edges covered), withdrew 1 under-specified skip case on review; gate 12/12,
+money cases run 3 times; product commit 467b6d0.
+
+| # | Bug planted | Where (built product) | Caught by |
+|---|---|---|---|
+| 1 | first comparison flipped (planted in the first one in the file) | product/policy.py:23 (`_iso` date helper) | MISSED: a helper only the skip path uses |
+| 2 | `cfg["full_refund_days"]` + 1 | product/policy.py:91 | CAUGHT: C10 (the day-3 edge case); missed in round 1 without edge cases |
+| 3 | first if-condition negated (first in the file) | product/policy.py:23 | MISSED: same helper |
+
+Replanted on the same build where the cases run (lines traced while the cases run; now the default):
+
+| # | Bug planted | Where | Caught by |
+|---|---|---|---|
+| 1 | comparison flipped: `if not sid and tool == "orders_get_subscription"` | product/policy.py:76 | MISSED: runs, but no tested outcome depends on it (subscription lookup) |
+| 2 | `cfg["full_refund_days"]` + 1 | product/policy.py:91 | CAUGHT: C10 |
+| 3 | negated: error check on the cutoff read | product/policy.py:66 | MISSED: runs, but the cases' outcome is the same either way |
+
+Result: the window edge bug from round 1 is now caught; the remaining misses are in lookup and
+error-handling code whose result the examiner's cases do not depend on.

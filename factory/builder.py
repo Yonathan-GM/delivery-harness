@@ -42,8 +42,8 @@ from apps.kit import mold as moldlib
 
 from . import REPO
 from .costs import chain_figures
-from .examiner import (Report, examiner_chain, max_withdrawn, mutate, outcome_of, review,
-                       run_cases, service_tools, write_cases)
+from .examiner import (Report, boundaries_missing, examiner_chain, max_withdrawn, mutate,
+                       outcome_of, relaxed, review, run_cases, service_tools, write_cases)
 
 log = logging.getLogger("factory.builder")
 
@@ -189,7 +189,8 @@ class Builder:
                            "no cases", seconds=time.monotonic() - t1, harness="examiner",
                            model=figs["model"], tokens=figs["tokens"], cost_usd=figs["cost_usd"],
                            run_id=run_id, order_id=order["order_id"],
-                           note=f"{len(cases)} cases; rules without a case: {info['missing']}")
+                           note=f"{len(cases)} cases; rules without a case: {info['missing']}; "
+                                f"boundaries without a case: {info['boundaries_missing']}")
         checks_dir.mkdir(parents=True, exist_ok=True)
         cases_path = checks_dir / "cases.json"
         cases_path.write_text(json.dumps({"mold_product": mold.get("product"), "cases": cases,
@@ -199,8 +200,10 @@ class Builder:
             return {"why": f"builder: {str(res.get('result'))[:200]}"}
         if not (repo.path / "product" / "policy.py").exists():
             return {"why": "builder wrote no product/policy.py"}
-        if not cases or info["missing"]:
-            gate = {"passed": False, "why": f"rules without a check: {info['missing']}"}
+        if not cases or info["missing"] or info["boundaries_missing"]:
+            gate = {"passed": False, "why": f"rules without a check: {info['missing']}; "
+                                            f"boundaries without a check: "
+                                            f"{info['boundaries_missing']}"}
             self._gate_record(run_dir, gate, cases_path, written_hash, repo)
             return {"why": gate["why"]}
 
@@ -218,29 +221,43 @@ class Builder:
             (repo.path / "FIX.md").unlink(missing_ok=True)
             report = await asyncio.to_thread(run_cases, repo.path, cases, tools)
         withdrawn: list[dict] = []
+        relaxations: list[dict] = []
+        final_cases = cases
         if not report.passed and chain is not None:
-            # the examiner (never the builder) may withdraw cases the mold does not force
+            # the examiner (never the builder) may relax or withdraw cases the mold does
+            # not force; relaxed cases are run again, never taken on trust
             by_id = {c["id"]: c for c in cases}
             failed = [(by_id[r.id], r, outcome_of(repo.path, by_id[r.id], tools))
                       for r in report.results if not r.passed]
             n0 = len(chain.calls)
-            withdrawn = await asyncio.to_thread(review, mold, failed, chain)
+            verdict = await asyncio.to_thread(review, mold, failed, chain)
+            withdrawn, relaxations = verdict["withdraw"], verdict["relax"]
             figs = chain_figures(chain.calls[n0:])
             gone = {w["id"] for w in withdrawn}
-            kept = Report([r for r in report.results if r.id not in gone])
+            drops = {x["id"]: x["drop"] for x in relaxations}
+            new_cases = [relaxed(c, drops[c["id"]]) if c["id"] in drops else c
+                         for c in cases if c["id"] not in gone]
+            again = await asyncio.to_thread(run_cases, repo.path,
+                                            [c for c in new_cases if c["id"] in drops], tools)
+            redone = {r.id: r for r in again.results}
+            kept = Report([redone.get(r.id, r) for r in report.results if r.id not in gone])
             rules_ok = {r.rule for r in kept.results if r.passed} >= set(info["rules"])
+            rules_ok = rules_ok and not boundaries_missing(new_cases, mold)
             ok = kept.passed and rules_ok and len(gone) <= max_withdrawn(len(cases))
             self.records.stage(product=product_id, stage="examiner-review",
-                               outcome=f"{len(gone)} withdrawn", seconds=0.0,
-                               harness="examiner", model=figs["model"], tokens=figs["tokens"],
-                               cost_usd=figs["cost_usd"], run_id=run_id,
+                               outcome=f"{len(relaxations)} relaxed, {len(gone)} withdrawn"
+                                       f"{'' if ok else ' (gate still closed)'}",
+                               seconds=0.0, harness="examiner", model=figs["model"],
+                               tokens=figs["tokens"], cost_usd=figs["cost_usd"], run_id=run_id,
                                order_id=order["order_id"],
-                               note="; ".join(f"{w['id']}: {w['why']}" for w in withdrawn)[:500]
-                               or "none withdrawn")
+                               note="; ".join([f"{x['id']} drop {x['drop']}: {x['why']}"
+                                               for x in relaxations]
+                                              + [f"{w['id']} withdrawn: {w['why']}"
+                                                 for w in withdrawn])[:500] or "no change")
             if ok:
-                report = kept
+                report, final_cases = kept, new_cases
         gate = {"passed": report.passed, "summary": report.summary(),
-                "withdrawn_by_examiner": withdrawn,
+                "withdrawn_by_examiner": withdrawn, "relaxed_by_examiner": relaxations,
                 "results": [vars(r) for r in report.results]}
         self._gate_record(run_dir, gate, cases_path, written_hash, repo)
         self.records.stage(product=product_id, stage="examiner-gate",
@@ -252,9 +269,7 @@ class Builder:
                            f"{report.failed_rules()}"}
 
         t3 = time.monotonic()
-        gone = {w["id"] for w in withdrawn} if report.passed else set()
-        bugs = await asyncio.to_thread(mutate, repo.path,
-                                       [c for c in cases if c["id"] not in gone], tools)
+        bugs = await asyncio.to_thread(mutate, repo.path, final_cases, tools)
         (run_dir / "mutations.json").write_text(json.dumps(bugs, indent=2))
         caught = sum(1 for b in bugs if b.get("caught"))
         planted = sum(1 for b in bugs if b.get("planted"))

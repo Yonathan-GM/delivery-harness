@@ -10,7 +10,8 @@ import pytest
 
 from apps.kit import mold as moldlib
 from factory.builder import Builder
-from factory.examiner import mutate, run_cases, validate_cases
+from factory.examiner import (boundaries_missing, boundary_constants, mutate, run_cases,
+                              validate_cases)
 from factory.product_repo import ProductRepo
 from factory.records import Records
 from tests.fakeclient.clients import FakeChain
@@ -31,10 +32,28 @@ CASES = {"cases": [
      "expect": {"money_cents": 4500, "tools": ["payments_refund"]}},
     {"id": "b1-day2", "rule": "B1", "ticket": "box damaged", "today": "2027-01-12",
      "facts": {"intent": "damaged_box"}, "world": order_of("BB-1", "2027-01-10"),
-     "expect": {"money_cents": 4500}},
+     "expect": {"money_cents": 4500},
+     "boundary": {"constant": "full_refund_days", "side": "inside"}},
     {"id": "b1-day3", "rule": "B1", "ticket": "box damaged", "today": "2027-01-13",
      "facts": {"intent": "damaged_box"}, "world": order_of("BB-1", "2027-01-10"),
-     "expect": {"money_cents": 2250, "tools": ["payments_issue_credit"]}},
+     "expect": {"money_cents": 2250, "tools": ["payments_issue_credit"]},
+     "boundary": {"constant": "full_refund_days", "side": "outside"}},
+    {"id": "b1-day7", "rule": "B1", "ticket": "box damaged", "today": "2027-01-17",
+     "facts": {"intent": "damaged_box"}, "world": order_of("BB-1", "2027-01-10"),
+     "expect": {"money_cents": 2250},
+     "boundary": {"constant": "credit_days", "side": "inside"}},
+    {"id": "b1-day8", "rule": "B1", "ticket": "box damaged", "today": "2027-01-18",
+     "facts": {"intent": "damaged_box"}, "world": order_of("BB-1", "2027-01-10"),
+     "expect": {"no_money": True},
+     "boundary": {"constant": "credit_days", "side": "outside"}},
+    {"id": "b2-at-limit", "rule": "B2", "ticket": "box damaged", "today": "2027-01-11",
+     "facts": {"intent": "damaged_box"}, "world": order_of("BB-3", "2027-01-10", 6000),
+     "expect": {"money_cents": 6000, "approval": False},
+     "boundary": {"constant": "approval_limit_cents", "side": "inside"}},
+    {"id": "b2-cent-over", "rule": "B2", "ticket": "box damaged", "today": "2027-01-11",
+     "facts": {"intent": "damaged_box"}, "world": order_of("BB-4", "2027-01-10", 6001),
+     "expect": {"held_money_cents": 6001, "approval": True},
+     "boundary": {"constant": "approval_limit_cents", "side": "outside"}},
     {"id": "b2-over", "rule": "B2", "ticket": "box damaged", "today": "2027-01-11",
      "facts": {"intent": "damaged_box"}, "world": order_of("BB-2", "2027-01-10", 7500),
      "expect": {"approval": True, "held_money_cents": 7500}},
@@ -52,8 +71,26 @@ CASES = {"cases": [
 
 def test_cases_are_validated_against_the_mold():
     cases = validate_cases(CASES, MOLD)
-    assert [c["id"] for c in cases] == ["b1-day1", "b1-day2", "b1-day3", "b2-over",
+    assert [c["id"] for c in cases] == ["b1-day1", "b1-day2", "b1-day3", "b1-day7", "b1-day8",
+                                        "b2-at-limit", "b2-cent-over", "b2-over",
                                         "b4-health", "b3-skip"]
+    assert boundaries_missing(cases, MOLD) == []
+
+
+def test_boundaries_are_checked_by_code_not_taken_on_trust():
+    assert set(boundary_constants(MOLD)) == {"full_refund_days", "credit_days",
+                                              "approval_limit_cents"}   # rates left out
+    liar = {"cases": [{"id": "x", "rule": "B1", "ticket": "t", "today": "2027-01-14",
+                       "facts": {}, "world": order_of("BB-1", "2027-01-10"),
+                       "expect": {"no_money": True},
+                       "boundary": {"constant": "full_refund_days", "side": "outside"}}]}
+    case = validate_cases(liar, MOLD)[0]       # day 4 is not the first day outside (3)
+    assert case["edges"] == []
+    untagged = {"cases": [{"id": "y", "rule": "B2", "ticket": "t", "today": "2027-01-11",
+                           "facts": {}, "world": order_of("BB-1", "2027-01-10", 6001),
+                           "expect": {"held_money_cents": 6001}}]}
+    assert validate_cases(untagged, MOLD)[0]["edges"] == ["approval_limit_cents:outside"]
+    assert "full_refund_days:outside" in boundaries_missing([case], MOLD)
 
 
 def test_reference_product_passes_and_money_cases_run_three_times():
@@ -164,3 +201,31 @@ def test_examiner_may_withdraw_a_case_the_mold_does_not_force(tmp_path, monkeypa
     assert [w["id"] for w in gate["withdrawn_by_examiner"]] == ["weak"]
     assert "weak" not in [r["id"] for r in gate["results"]]
     assert any(r["stage"] == "examiner-review" for r in records.ledger())
+
+
+def test_examiner_may_relax_an_expectation_but_never_a_money_one(tmp_path, monkeypatch):
+    b, repo, records, run_dir = _builder(tmp_path, monkeypatch)
+    # day 9: the product refuses (no money); the examiner wrongly also expected a person
+    over = {"id": "day8-person", "rule": "B1", "ticket": "damaged", "today": "2027-01-19",
+            "facts": {"intent": "damaged_box"}, "world": order_of("BB-1", "2027-01-10"),
+            "expect": {"no_money": True, "to_person": True}}
+    cases = CASES["cases"] + [over]
+    chain = FakeChain({"examiner": {"cases": cases},
+                       "examiner-review": {"relax": [{"id": "day8-person",
+                                                      "drop": ["to_person", "no_money"],
+                                                      "why": "a refusal is no hand-off"}]}})
+    import factory.builder as fb
+    monkeypatch.setattr(fb, "examiner_chain", lambda: chain)
+    out = asyncio.run(b.build({"order_id": "o-b", "run_id": "run-b"}, "prod-b", repo, MOLD, 1))
+    assert out.get("sha"), out
+    gate = json.loads((run_dir / "gate.json").read_text())
+    assert gate["relaxed_by_examiner"] == [{"id": "day8-person", "drop": ["to_person"],
+                                            "why": "a refusal is no hand-off"}]
+    assert gate["withdrawn_by_examiner"] == []
+
+
+def test_a_hand_off_case_does_not_count_for_an_edge():
+    health = {"cases": [{"id": "h", "rule": "B4", "ticket": "sick", "today": "2027-01-13",
+                         "facts": {"health_issue": True}, "world": order_of("BB-1", "2027-01-10"),
+                         "expect": {"to_person": True, "no_money": True}}]}
+    assert validate_cases(health, MOLD)[0]["edges"] == []     # day 3, but not a window test
