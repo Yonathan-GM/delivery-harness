@@ -195,6 +195,10 @@ class ModelChain:
         self.record = record            # record(provider, subject, usage, seconds, outcome)
         self.user_agent, self.max_tokens = user_agent, max_tokens
         self.calls: list[dict] = []
+        # provider label -> monotonic time until which it is skipped (after a timeout or
+        # a 429 we did not wait out), while another provider is left to try
+        self.down_until: dict[str, float] = {}
+        self.down_s = _env_float(os.environ, "READER_DOWN_S", 300.0)
 
     def usage(self) -> dict:
         """Totals over every call so far: tokens by model, for the ledger."""
@@ -210,8 +214,10 @@ class ModelChain:
         end = time.monotonic() + self.budget
         if deadline is not None:
             end = min(end, deadline)
-        for index, provider in enumerate(self.providers):
-            has_next = index + 1 < len(self.providers)
+        now = time.monotonic()
+        live = [p for p in self.providers if self.down_until.get(p.label, 0) <= now]
+        for index, provider in enumerate(live or self.providers):
+            has_next = index + 1 < len(live or self.providers)
             attempt = 0
             while True:
                 left = end - time.monotonic()
@@ -256,6 +262,8 @@ class ModelChain:
                     if self.record:
                         self.record(provider, subject, usage, seconds, outcome)
                 if not again:
+                    if outcome == "timeout" or outcome == "http_429":
+                        self.down_until[provider.label] = time.monotonic() + self.down_s
                     break
                 attempt += 1
                 if wait:

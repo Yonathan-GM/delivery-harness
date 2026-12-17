@@ -42,9 +42,9 @@ from apps.kit import mold as moldlib
 
 from . import REPO
 from .costs import chain_figures
-from .examiner import (Report, better_than_fallback, boundaries_missing, examiner_chain,
-                       max_withdrawn, mutate, outcome_of, refereed, relaxed, review,
-                       run_cases, run_cases_fallback, service_tools, write_cases)
+from .examiner import (Report, boundaries_missing, choose, examiner_chain, max_withdrawn,
+                       mutate, outcome_of, relaxed, review, run_cases, run_cases_fallback,
+                       service_tools, write_cases)
 
 log = logging.getLogger("factory.builder")
 
@@ -316,59 +316,42 @@ class Builder:
                                                  for w in withdrawn])[:500] or "no change")
             if ok:
                 report, final_cases = kept, new_cases
-        referee_log: list[dict] = []
-        if not report.passed:
-            t5 = time.monotonic()
-            report, referee_log = await asyncio.to_thread(
-                refereed, mold, final_cases, report, examiner_chain(), repo.path, tools)
-            agreed = sum(1 for x in referee_log if x["verdict"] == "app")
-            self.records.stage(product=product_id, stage="referee", outcome=
-                               f"{agreed} of {len(referee_log)} money disagreements: app right",
-                               seconds=time.monotonic() - t5, harness="factory/examiner",
-                               run_id=run_id, order_id=order["order_id"],
-                               note="; ".join(f"{x['id']}: {x['verdict']}"
-                                              for x in referee_log)[:500] or "none")
-        tolerant = not report.passed and report.safe_enough()
-        compared, versus = None, None
-        if not report.passed and not tolerant and \
-                os.environ.get("HARNESS_GATE_COMPARE", "off") == "on":
-            # The examiner is weaker than the builder (Halden: a third of its cases wrong),
-            # so the real question is asked: is the build better than the fallback desk
-            # that would serve instead? Same cases, same examiner, both judged.
-            t4 = time.monotonic()
-            versus = await asyncio.to_thread(run_cases_fallback, mold, final_cases, tools)
-            compared = better_than_fallback(report, versus)
-            self.records.stage(product=product_id, stage="gate-compare",
-                               outcome="built product" if compared else "fallback desk",
-                               seconds=time.monotonic() - t4, harness="factory/examiner",
-                               run_id=run_id, order_id=order["order_id"],
-                               note=f"built {report.summary()} unsafe {report.unsafe() or 'none'}"
-                                    f"; fallback {versus.summary()} unsafe "
-                                    f"{versus.unsafe() or 'none'}")
-        gate = {"passed": report.passed or tolerant or bool(compared),
-                "mode": "all cases passed" if report.passed else (
-                    "no unsafe failure and enough cases passed (HARNESS_GATE_MIN_PASS)"
-                    if tolerant else ("better than the fallback desk on the same cases"
-                                      if compared else "refused")),
-                "unsafe_cases": report.unsafe(),
-                "referee": referee_log,
-                "fallback_on_same_cases": None if versus is None else {
-                    "summary": versus.summary(), "unsafe_cases": versus.unsafe(),
-                    "results": [vars(r) for r in versus.results]},
+        # The comparative gate: the fallback desk runs on the same (final) cases; a desk
+        # with a hard failure is not released, the higher pass rate wins, a tie goes to
+        # the built product (factory/examiner.py choose; DESIGN.md "The gate").
+        if final_cases is not cases:
+            report = await asyncio.to_thread(run_cases, repo.path, final_cases, tools)
+        t4 = time.monotonic()
+        versus = await asyncio.to_thread(run_cases_fallback, mold, final_cases, tools)
+        verdict = choose(report, versus)
+        built_wins = verdict["winner"] == "built product"
+        self.records.stage(product=product_id, stage="gate-compare", outcome=verdict["winner"],
+                           seconds=time.monotonic() - t4, harness="factory/examiner",
+                           run_id=run_id, order_id=order["order_id"],
+                           note=(f"{verdict['why']}; built {report.summary()}, hard "
+                                 f"{len(verdict['built']['hard_failures'])}; fallback "
+                                 f"{versus.summary()}, hard "
+                                 f"{len(verdict['fallback']['hard_failures'])}, no model answer "
+                                 f"{len(verdict['fallback']['no_model_answer'])}")[:500])
+        gate = {"passed": built_wins, "rule": "comparative: hard gate, then the higher pass "
+                "rate on the same examiner cases (ties to the built product)",
+                **verdict,
                 "summary": report.summary(),
                 "boundaries_missing": info["boundaries_missing"],
                 "withdrawn_by_examiner": withdrawn, "relaxed_by_examiner": relaxations,
-                "results": [vars(r) for r in report.results]}
+                "results": [vars(r) for r in report.results],
+                "fallback_results": [vars(r) for r in versus.results]}
         self._gate_record(run_dir, gate, cases_path, written_hash, repo)
         self.records.stage(product=product_id, stage="examiner-gate",
-                           outcome="passed" if gate["passed"] else "failed",
+                           outcome="passed" if built_wins else "failed",
                            seconds=time.monotonic() - t1, harness="factory/examiner",
                            run_id=run_id, order_id=order["order_id"],
-                           note=f"{report.summary()}; {gate['mode']}; unsafe "
-                                f"{report.unsafe() or 'none'}")
-        if not gate["passed"]:
-            return {"why": f"examiner gate failed: {report.summary()}; rules "
-                           f"{report.failed_rules()}"}
+                           note=f"{verdict['winner']}: {verdict['why']}; built "
+                                f"{report.summary()}; fallback {versus.summary()}")
+        if not built_wins:
+            return {"why": f"comparative gate chose the fallback desk: {verdict['why']} "
+                           f"(built {verdict['built']['pass_rate']:.0%}, fallback "
+                           f"{verdict['fallback']['pass_rate']:.0%})"}
 
         t3 = time.monotonic()
         passing = {r.id for r in report.results if r.passed}   # bugs are judged by cases

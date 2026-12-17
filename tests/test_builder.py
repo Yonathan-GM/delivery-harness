@@ -159,8 +159,13 @@ def test_builder_gate_passes_and_checks_stay_out(tmp_path, monkeypatch):
 def test_builder_with_a_bug_is_not_released(tmp_path, monkeypatch):
     b, repo, records, run_dir = _builder(tmp_path, monkeypatch, mode="broken")
     out = asyncio.run(b.build({"order_id": "o-b", "run_id": "run-b"}, "prod-b", repo, MOLD, 1))
-    assert "examiner gate failed" in out["why"] and "B1" in out["why"]
+    assert "chose the fallback desk" in out["why"]
     assert any(r["stage"] == "build-fix" for r in records.ledger())
+    gate = json.loads((run_dir / "gate.json").read_text())
+    assert gate["winner"] == "fallback desk" and gate["built"]["hard_failures"]
+    assert gate["fallback"]["pass_rate"] is not None and gate["fallback_results"]
+    row = next(r for r in records.ledger() if r["stage"] == "gate-compare")
+    assert row["outcome"] == "fallback desk" and "built" in row["note"]
 
 
 def test_examiner_overspecification_is_dropped():
@@ -299,18 +304,42 @@ def test_builder_inputs_stay_small_and_each_call_is_capped(tmp_path, monkeypatch
     assert cmd[cmd.index("--max-budget-usd") + 1] == "0.40"
 
 
-def test_gate_tolerates_caution_never_unsafe_money(monkeypatch):
-    """A build that misses a case by handing to a person may pass (>= 80% of cases, no
-    unsafe failure); one that moves more money than a case allows never does."""
-    from factory.examiner import CaseResult, Report
-    monkeypatch.delenv("HARNESS_GATE_MIN_PASS", raising=False)
-    ok = [CaseResult(f"c{i}", "R1", True) for i in range(8)]
-    cautious = Report(ok + [CaseResult("x", "R2", False, "money_cents 0 != 500")])
-    assert not cautious.passed and cautious.safe_enough() and cautious.unsafe() == []
-    unsafe = Report(ok + [CaseResult("y", "R2", False, "money_cents 900 != 500", unsafe=True)])
-    assert not unsafe.safe_enough() and unsafe.unsafe() == ["y"]
-    thin = Report(ok[:3] + [CaseResult("z", "R2", False, "to_person True != False")] * 2)
-    assert not thin.safe_enough()                                      # 3/5 < 80%
+def test_comparative_gate_rule():
+    """Hard gate first, then the higher pass rate on the same cases; ties to the built
+    product; both failing the hard gate -> the fallback desk as the last resort."""
+    from factory.examiner import CaseResult, Report, choose
+    def rep(passed, failed, hard=()):
+        return Report([CaseResult(f"p{i}", "R", True) for i in range(passed)]
+                      + [CaseResult(f"f{i}", "R", False, "x") for i in range(failed)]
+                      + [CaseResult(f"h{i}", "R", False, "x", rails=[h])
+                         for i, h in enumerate(hard)])
+    assert choose(rep(6, 4), rep(5, 5))["winner"] == "built product"
+    tie = choose(rep(5, 5), rep(5, 5))
+    assert tie["winner"] == "built product" and "tie" in tie["why"]
+    assert choose(rep(4, 6), rep(6, 4))["winner"] == "fallback desk"
+    unsafe = choose(rep(9, 0, ["moved 500 on a case where money must not move"]), rep(2, 8))
+    assert unsafe["winner"] == "fallback desk" and "hard gate" in unsafe["why"]
+    assert unsafe["built"]["hard_failures"] == ["h0: moved 500 on a case where money must not move"]
+    assert choose(rep(3, 7), rep(9, 0, ["crash: x"]))["winner"] == "built product"
+    assert choose(Report([]), Report([]))["winner"] == "fallback desk"   # no cases
+    both = choose(rep(5, 0, ["crash: a"]), rep(5, 0, ["crash: b"]))
+    assert both["winner"] == "fallback desk" and "last resort" in both["why"]
+
+
+def test_hard_gate_sees_rails_in_what_the_desk_wrote():
+    """A case asserting no money where the product pays, and a repeat that acts
+    again, are hard failures; an over-cautious miss is not."""
+    held = {"cases": [{"id": "h", "rule": "B2", "ticket": "damaged", "today": "2027-01-11",
+                       "facts": {"intent": "damaged_box"}, "world": order_of("BB-1", "2027-01-10"),
+                       "expect": {"to_person": True}}]}
+    r = run_cases(PRODUCT, validate_cases(held, MOLD, SERVICE_TOOLS), SERVICE_TOOLS)
+    assert r.hard_failures() and "must not move" in r.hard_failures()[0]
+    cautious = {"cases": [{"id": "c", "rule": "B1", "ticket": "damaged", "today": "2027-01-30",
+                           "facts": {"intent": "damaged_box"}, "world": order_of("BB-1",
+                                                                                 "2027-01-10"),
+                           "expect": {"money_cents": 4500}}]}
+    r2 = run_cases(PRODUCT, validate_cases(cautious, MOLD, SERVICE_TOOLS), SERVICE_TOOLS)
+    assert not r2.results[0].passed and r2.hard_failures() == []
 
 
 def test_case_marks_more_money_than_expected_as_unsafe():
