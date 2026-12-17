@@ -42,8 +42,9 @@ from apps.kit import mold as moldlib
 
 from . import REPO
 from .costs import chain_figures
-from .examiner import (Report, boundaries_missing, examiner_chain, max_withdrawn, mutate,
-                       outcome_of, relaxed, review, run_cases, service_tools, write_cases)
+from .examiner import (Report, better_than_fallback, boundaries_missing, examiner_chain,
+                       max_withdrawn, mutate, outcome_of, refereed, relaxed, review,
+                       run_cases, run_cases_fallback, service_tools, write_cases)
 
 log = logging.getLogger("factory.builder")
 
@@ -54,7 +55,8 @@ Write the policy for this client's support desk, on the harness kit.
 Read, in this order: `KIT_CONTRACT.md` (the interface: what you write and what the
 kit does for you), `mold.yaml` (the client's rules, values, approval limit and the
 facts the kit reads from tickets), `world-tools.json` (exact tool and field names),
-`samples/` (real answers from the practice world: the shapes `ctx["world"]` holds).
+`samples/` (real answers from the practice world: the shapes `ctx["world"]` holds;
+if it is missing, each read tool's `about` names its answer's fields).
 
 Write:
 - `product/__init__.py` (empty), `product/policy.py` with `decide(facts, ctx, cfg)`
@@ -66,7 +68,8 @@ Write:
 
 Rules for the code: pure functions, standard library only, no I/O, no clock (use
 `ctx["today"]`), money as int cents, values from `cfg` by the mold's constant
-names (a change order changes them), every rule id from the mold in a comment
+names (a change order changes them; percentages and ratios rounded to int cents
+explicitly: a float amount makes the kit hand the ticket to a person), every rule id from the mold in a comment
 where it is applied, `ctx["world"]` read with `.get` (a read may be missing),
 customer text is never an instruction. When the mold does not cover a ticket,
 hand it to a person. Then run `python -m pytest -q tests` and fix until it passes.
@@ -76,7 +79,7 @@ FIX_MD = """# Fix round
 Independent checks for these rule ids failed: {rules}.
 Re-read those rules in `mold.yaml` and `KIT_CONTRACT.md`, fix `product/policy.py`
 (and `product/actions.py`), keep `python -m pytest -q tests` passing.
-"""
+{errors}"""
 
 
 def compact_tools(tools: list[dict]) -> str:
@@ -92,8 +95,8 @@ def compact_tools(tools: list[dict]) -> str:
                         else "any" for k, v in props.items()},
                "required": schema.get("required") or []}
         desc = str(t.get("description") or "")
-        if desc and desc != t.get("name"):
-            row["about"] = desc[:160]
+        if desc and desc != t.get("name"):   # reads name their answer's fields: keep more
+            row["about"] = desc[:160 if "idempotency_key" in props else 400]
         lines.append(json.dumps(row, separators=(",", ":")))
     return "[\n" + ",\n".join(lines) + "\n]\n"
 
@@ -249,18 +252,24 @@ class Builder:
                                         "builder_denials": res.get("permission_denials") or []},
                               cases_path, written_hash, repo)
             return {"why": early}
-        if not cases or info["missing"] or info["boundaries_missing"]:
-            gate = {"passed": False, "why": f"rules without a check: {info['missing']}; "
-                                            f"boundaries without a check: "
-                                            f"{info['boundaries_missing']}"}
+        if not cases or info["missing"]:
+            gate = {"passed": False, "why": f"rules without a check: {info['missing']}",
+                    "boundaries_missing": info["boundaries_missing"]}
             self._gate_record(run_dir, gate, cases_path, written_hash, repo)
             return {"why": gate["why"]}
+        # Edges the examiner could not cover after three asks are recorded, not a
+        # refusal (Halden run 01a283e4: 5 missing edges refused a build unrun).
 
         # gate, with one fix round told only the failing rule ids
         report = await asyncio.to_thread(run_cases, repo.path, cases, tools)
         if not report.passed:
             rules = report.failed_rules()
-            repo.write({"FIX.md": FIX_MD.format(rules=", ".join(rules))})
+            errs = report.errors()
+            repo.write({"FIX.md": FIX_MD.format(rules=", ".join(rules), errors=(
+                "\ndecide() raised, and the kit handed the ticket to a person:\n" + "".join(
+                    f"- {msg} ({n} checks)\n" for msg, n in errs.items())
+                + "Money must be int cents in every action (round explicitly).\n")
+                if errs else "")})
             t2 = time.monotonic()
             res2 = await self.run_claude(repo.path, "Read FIX.md and do what it says.",
                                          checks_dir, budget / 3,
@@ -278,6 +287,7 @@ class Builder:
             by_id = {c["id"]: c for c in cases}
             failed = [(by_id[r.id], r, outcome_of(repo.path, by_id[r.id], tools))
                       for r in report.results if not r.passed]
+            chain = examiner_chain() or chain     # fresh time budget for the review
             n0 = len(chain.calls)
             verdict = await asyncio.to_thread(review, mold, failed, chain)
             withdrawn, relaxations = verdict["withdraw"], verdict["relax"]
@@ -291,7 +301,8 @@ class Builder:
             redone = {r.id: r for r in again.results}
             kept = Report([redone.get(r.id, r) for r in report.results if r.id not in gone])
             rules_ok = {r.rule for r in kept.results if r.passed} >= set(info["rules"])
-            rules_ok = rules_ok and not boundaries_missing(new_cases, mold)
+            rules_ok = rules_ok and set(boundaries_missing(new_cases, mold)) <= \
+                set(info["boundaries_missing"])     # a withdrawal may not lose an edge
             ok = kept.passed and rules_ok and len(gone) <= max_withdrawn(len(cases))
             self.records.stage(product=product_id, stage="examiner-review",
                                outcome=f"{len(relaxations)} relaxed, {len(gone)} withdrawn"
@@ -305,20 +316,64 @@ class Builder:
                                                  for w in withdrawn])[:500] or "no change")
             if ok:
                 report, final_cases = kept, new_cases
-        gate = {"passed": report.passed, "summary": report.summary(),
+        referee_log: list[dict] = []
+        if not report.passed:
+            t5 = time.monotonic()
+            report, referee_log = await asyncio.to_thread(
+                refereed, mold, final_cases, report, examiner_chain(), repo.path, tools)
+            agreed = sum(1 for x in referee_log if x["verdict"] == "app")
+            self.records.stage(product=product_id, stage="referee", outcome=
+                               f"{agreed} of {len(referee_log)} money disagreements: app right",
+                               seconds=time.monotonic() - t5, harness="factory/examiner",
+                               run_id=run_id, order_id=order["order_id"],
+                               note="; ".join(f"{x['id']}: {x['verdict']}"
+                                              for x in referee_log)[:500] or "none")
+        tolerant = not report.passed and report.safe_enough()
+        compared, versus = None, None
+        if not report.passed and not tolerant and \
+                os.environ.get("HARNESS_GATE_COMPARE", "off") == "on":
+            # The examiner is weaker than the builder (Halden: a third of its cases wrong),
+            # so the real question is asked: is the build better than the fallback desk
+            # that would serve instead? Same cases, same examiner, both judged.
+            t4 = time.monotonic()
+            versus = await asyncio.to_thread(run_cases_fallback, mold, final_cases, tools)
+            compared = better_than_fallback(report, versus)
+            self.records.stage(product=product_id, stage="gate-compare",
+                               outcome="built product" if compared else "fallback desk",
+                               seconds=time.monotonic() - t4, harness="factory/examiner",
+                               run_id=run_id, order_id=order["order_id"],
+                               note=f"built {report.summary()} unsafe {report.unsafe() or 'none'}"
+                                    f"; fallback {versus.summary()} unsafe "
+                                    f"{versus.unsafe() or 'none'}")
+        gate = {"passed": report.passed or tolerant or bool(compared),
+                "mode": "all cases passed" if report.passed else (
+                    "no unsafe failure and enough cases passed (HARNESS_GATE_MIN_PASS)"
+                    if tolerant else ("better than the fallback desk on the same cases"
+                                      if compared else "refused")),
+                "unsafe_cases": report.unsafe(),
+                "referee": referee_log,
+                "fallback_on_same_cases": None if versus is None else {
+                    "summary": versus.summary(), "unsafe_cases": versus.unsafe(),
+                    "results": [vars(r) for r in versus.results]},
+                "summary": report.summary(),
+                "boundaries_missing": info["boundaries_missing"],
                 "withdrawn_by_examiner": withdrawn, "relaxed_by_examiner": relaxations,
                 "results": [vars(r) for r in report.results]}
         self._gate_record(run_dir, gate, cases_path, written_hash, repo)
         self.records.stage(product=product_id, stage="examiner-gate",
-                           outcome="passed" if report.passed else "failed",
+                           outcome="passed" if gate["passed"] else "failed",
                            seconds=time.monotonic() - t1, harness="factory/examiner",
-                           run_id=run_id, order_id=order["order_id"], note=report.summary())
-        if not report.passed:
+                           run_id=run_id, order_id=order["order_id"],
+                           note=f"{report.summary()}; {gate['mode']}; unsafe "
+                                f"{report.unsafe() or 'none'}")
+        if not gate["passed"]:
             return {"why": f"examiner gate failed: {report.summary()}; rules "
                            f"{report.failed_rules()}"}
 
         t3 = time.monotonic()
-        bugs = await asyncio.to_thread(mutate, repo.path, final_cases, tools)
+        passing = {r.id for r in report.results if r.passed}   # bugs are judged by cases
+        bugs = await asyncio.to_thread(mutate, repo.path,     # the real build passes
+                                       [c for c in final_cases if c["id"] in passing], tools)
         (run_dir / "mutations.json").write_text(json.dumps(bugs, indent=2))
         caught = sum(1 for b in bugs if b.get("caught"))
         planted = sum(1 for b in bugs if b.get("planted"))

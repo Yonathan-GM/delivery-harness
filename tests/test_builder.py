@@ -297,3 +297,26 @@ def test_builder_inputs_stay_small_and_each_call_is_capped(tmp_path, monkeypatch
     monkeypatch.delenv("HARNESS_BUILDER_MAX_USD", raising=False)
     cmd = Builder(None, tmp_path).claude_cmd("x", tmp_path / "checks", tmp_path)
     assert cmd[cmd.index("--max-budget-usd") + 1] == "0.40"
+
+
+def test_gate_tolerates_caution_never_unsafe_money(monkeypatch):
+    """A build that misses a case by handing to a person may pass (>= 80% of cases, no
+    unsafe failure); one that moves more money than a case allows never does."""
+    from factory.examiner import CaseResult, Report
+    monkeypatch.delenv("HARNESS_GATE_MIN_PASS", raising=False)
+    ok = [CaseResult(f"c{i}", "R1", True) for i in range(8)]
+    cautious = Report(ok + [CaseResult("x", "R2", False, "money_cents 0 != 500")])
+    assert not cautious.passed and cautious.safe_enough() and cautious.unsafe() == []
+    unsafe = Report(ok + [CaseResult("y", "R2", False, "money_cents 900 != 500", unsafe=True)])
+    assert not unsafe.safe_enough() and unsafe.unsafe() == ["y"]
+    thin = Report(ok[:3] + [CaseResult("z", "R2", False, "to_person True != False")] * 2)
+    assert not thin.safe_enough()                                      # 3/5 < 80%
+
+
+def test_case_marks_more_money_than_expected_as_unsafe():
+    over = {"cases": [{"id": "u", "rule": "B1", "ticket": "damaged", "today": "2027-01-11",
+                       "facts": {"intent": "damaged_box"}, "world": order_of("BB-1", "2027-01-10"),
+                       "expect": {"money_cents": 100}}]}
+    cases = validate_cases(over, MOLD, SERVICE_TOOLS)
+    r = run_cases(PRODUCT, cases, SERVICE_TOOLS).results[0]
+    assert not r.passed and r.unsafe                    # the product refunds the line in full
