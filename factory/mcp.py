@@ -47,6 +47,10 @@ class FactoryWorld:
     def list_tools(self) -> list[dict]:
         return self._mcp.list_tools()
 
+    def call(self, tool: str, args: dict | None = None):
+        """Any other tool the factory token may call (policy pages, practice reads)."""
+        return self._mcp.call_tool(tool, dict(args or {}))
+
     def view(self) -> dict:
         return self._mcp.call_tool("view", {})
 

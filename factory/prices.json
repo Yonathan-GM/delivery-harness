@@ -1,0 +1,4 @@
+{
+  "_note": "USD per million tokens, per model. A model with no entry (or null prices) gets cost null in the ledger: never guessed. Fill from the provider's pricing page and name it in source. claude -p reports its own total_cost_usd, which is used as is.",
+  "models": {}
+}
