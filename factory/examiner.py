@@ -204,6 +204,23 @@ def _prompt(mold: dict, tools: list[dict] | None = None) -> str:
         "amount in the world data itself.")
 
 
+def held_by_limit(exp: dict, mold: dict) -> dict:
+    """The kit's guard holds money above the approval limit, and all money when the mold
+    has no limit, whatever the product decides. An expectation that this money moves now
+    contradicts the mold, so code rewrites it: held, with an approval request."""
+    now = exp.get("money_cents")
+    if not isinstance(now, int) or now <= 0:
+        return exp
+    limit = (mold.get("approval") or {}).get("limit_cents")
+    if isinstance(limit, int) and not isinstance(limit, bool) and now <= limit:
+        return exp
+    out = {k: v for k, v in exp.items() if k not in ("money_cents", "no_money")}
+    out["held_money_cents"] = out.get("held_money_cents", 0) + now
+    out["approval"] = True
+    out.pop("status", None)          # no closing status until approved
+    return out
+
+
 def validate_cases(obj, mold: dict, tools: list[dict] | None = None) -> list[dict]:
     st, writes = statuses(tools or []), write_tools(tools or [])
     consts = boundary_constants(mold)
@@ -242,6 +259,10 @@ def validate_cases(obj, mold: dict, tools: list[dict] | None = None) -> list[dic
             continue
         facts = {k: v for k, v in (c.get("facts") or {}).items() if k in schema}
         world = c.get("world") if isinstance(c.get("world"), dict) else {}
+        if exp.get("money_cents", 0) > 0 and not world:
+            continue    # money moved with no order or payment in the world: the prompt says
+            #             such a case goes to a person; dropped so the rule is asked again
+        exp = held_by_limit(exp, mold)
         case = {"id": str(c.get("id") or f"case-{len(out) + 1}")[:40],
                 "rule": str(c["rule"]), "ticket": str(c.get("ticket") or "")[:2000],
                 "facts": facts, "today": str(c["today"]), "world": world, "expect": exp}

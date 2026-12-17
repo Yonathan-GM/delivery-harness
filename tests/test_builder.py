@@ -177,6 +177,33 @@ def test_examiner_overspecification_is_dropped():
     assert run_cases(PRODUCT, cases, SERVICE_TOOLS).passed
 
 
+def test_examiner_cases_follow_the_mold_approval_limit_and_world():
+    """Rehearsal 2 (run 01a2834f): the mold had no approval limit (all money waits for
+    approval) and the examiner expected a $50 refund now, from facts alone with an empty
+    world. Code now rewrites money above the limit to held + approval, and drops a
+    money-moving case with no world data (the rule is then asked for again)."""
+    no_limit = {**MOLD, "approval": {"limit_cents": None, "status": "default"}}
+    got = {"cases": [
+        {"id": "now", "rule": "B1", "ticket": "damaged", "today": "2027-01-15",
+         "facts": {"intent": "damaged_box"}, "world": order_of("BB-1", "2027-01-10"),
+         "expect": {"money_cents": 2250, "status": "solved"}},
+        {"id": "empty", "rule": "B1", "ticket": "refund $50", "today": "2027-01-15",
+         "facts": {"intent": "damaged_box"}, "world": {}, "expect": {"money_cents": 5000}}]}
+    cases = validate_cases(got, no_limit, SERVICE_TOOLS)
+    assert [c["id"] for c in cases] == ["now"]
+    assert cases[0]["expect"] == {"held_money_cents": 2250, "approval": True}
+    limit = MOLD["approval"]["limit_cents"]
+    over = {"cases": [{"id": "o", "rule": "B1", "ticket": "x", "today": "2027-01-15",
+                       "facts": {}, "world": order_of("BB-1", "2027-01-10"),
+                       "expect": {"money_cents": limit + 1}},
+                      {"id": "at", "rule": "B1", "ticket": "x", "today": "2027-01-15",
+                       "facts": {}, "world": order_of("BB-1", "2027-01-10"),
+                       "expect": {"money_cents": limit}}]}
+    o, at = validate_cases(over, MOLD, SERVICE_TOOLS)
+    assert o["expect"] == {"held_money_cents": limit + 1, "approval": True}
+    assert at["expect"] == {"money_cents": limit}
+
+
 def test_a_named_amount_is_a_fact_not_an_instruction():
     from apps.kit.facts import keyword_facts
     f = keyword_facts("refund", "Please refund me $80 for the broken items.")
@@ -189,7 +216,8 @@ def test_examiner_may_withdraw_a_case_the_mold_does_not_force(tmp_path, monkeypa
     reviews from the visible outcome and withdraws it; the gate then passes."""
     b, repo, records, run_dir = _builder(tmp_path, monkeypatch)
     weak = {"id": "weak", "rule": "B3", "ticket": "skip after cutoff?", "today": "2027-02-01",
-            "facts": {"intent": "skip"}, "world": {}, "expect": {"money_cents": 100}}
+            "facts": {"intent": "skip"}, "world": order_of("BB-1", "2027-01-10"),
+            "expect": {"money_cents": 100}}
     chain = FakeChain({"examiner": {"cases": CASES["cases"] + [weak]},
                        "examiner-review": {"withdraw": [{"id": "weak", "why": "no cutoff data"},
                                                         {"id": "not-failed", "why": "x"}]}})
