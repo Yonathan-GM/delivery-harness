@@ -82,3 +82,13 @@ def money_tools(mold: dict) -> set[str]:
 def approval_limit(cfg: dict) -> int | None:
     v = cfg.get("approval_limit_cents")
     return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def lookback_days(mold: dict) -> int | None:
+    """The look-back for history reads ("returns ... in the last 90 days"): the largest
+    "last/past N days" in the rules, else None (a read needing it is then skipped)."""
+    import re
+    found = [int(m.group(1)) for r in (mold.get("rules") or []) if isinstance(r, dict)
+             for m in re.finditer(r"\b(?:last|past|previous|within the last)\s+(\d{1,4})\s*days?",
+                                  str(r.get("text") or ""), re.I)]
+    return max(found) if found else None

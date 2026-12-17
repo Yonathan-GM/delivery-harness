@@ -166,6 +166,14 @@ class State:
             row["result"] = json.loads(row["result"]) if row["result"] else None
         return row
 
+    def latest_finished_decision(self, ticket_id: str) -> dict | None:
+        """The newest complete or deferred decision for a ticket, any message."""
+        row = self._one("SELECT * FROM decisions WHERE ticket_id=? AND state IN "
+                        "('complete','deferred') ORDER BY updated_at DESC LIMIT 1", (ticket_id,))
+        if row:
+            row["result"] = json.loads(row["result"]) if row["result"] else None
+        return row
+
     def start_decision(self, ticket_id, msg_key, policy_version, served_by, inputs: dict,
                        decision: dict) -> bool:
         """Insert as in_progress. False if another worker got there first."""

@@ -37,7 +37,8 @@ approvals, sends idempotency keys and retries.
   anything a change order could change.
 - Returns `{"actions": [...], "held": [...], "rules": [...], "summary": "..."}`.
   Each action: `{"kind", "line_id", "amount_cents", "rules", "params"}`.
-  Money is int cents (use `//` and explicit rounding; never floats).
+  Money is int cents (use `//` and explicit rounding; never floats); non-money
+  actions use `amount_cents` 0 (or leave it out).
 
 Built-in kinds the kit maps itself: `reply` (`params.text`), `ask_customer`,
 `note`, `set_status` (`params.status`: solved / pending / ...), `hand_to_person`,

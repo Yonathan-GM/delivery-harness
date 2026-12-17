@@ -114,7 +114,8 @@ def decide_ticket(b: dict) -> dict:
                                   "reason": "B1"}},
                         {"kind": "reply", "text": "Refunded. Brindle Bowl Care"},
                         {"kind": "set_status", "status": "solved"}],
-            "confidence": 0.95, "rules": ["B1"], "summary": f"B1 refund {line['remaining']}"}
+            "confidence": 0.95, "rules": ["B1"], "screen": {"B4": False},
+            "summary": f"B1 refund {line['remaining']}"}
 
 
 def answer(system: str, user: str) -> dict:

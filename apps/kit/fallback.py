@@ -40,6 +40,36 @@ FORBIDDEN_TOOLS = {"view", "ask_person", "practice_reset", "mark_build_complete"
 AMOUNT_KEYS = re.compile(r"(paid|remaining|total|price|amount|subtotal|charged|value)", re.I)
 MIN_CONFIDENCE = 0.6
 MAX_ACTIONS = 8
+HANDOFF = re.compile(r"\b(person|human|hand(?:ed)? (?:it )?(?:to|over)|escalat|our team|"
+                     r"manual(?:ly)?)\b", re.I)
+COUNT_RULE = re.compile(r"\b(more than|over|at least|exceeds?)\s+(\d{1,4})\s+([a-z]+)", re.I)
+
+
+def handoff_rules(mold: dict) -> list[dict]:
+    """Rules that send a ticket to a person (by area or wording)."""
+    out = []
+    for r in mold.get("rules") or []:
+        if not isinstance(r, dict) or not r.get("id"):
+            continue
+        area = str(r.get("area") or "").lower()
+        if area in ("safety", "escalation", "handoff", "hand-off") or \
+                HANDOFF.search(str(r.get("text") or "")):
+            out.append(r)
+    return out
+
+
+def history_count(answer) -> int | None:
+    """A count from a history read: an int count/total field, else a list's length."""
+    if isinstance(answer, list):
+        return len(answer)
+    if not isinstance(answer, dict) or answer.get("error"):
+        return None
+    for k in ("count", "total", "n", "returns_count", "number"):
+        v = answer.get(k)
+        if isinstance(v, int) and not isinstance(v, bool):
+            return v
+    lists = [v for v in answer.values() if isinstance(v, list)]
+    return len(lists[0]) if len(lists) == 1 else None
 
 
 def load_fallback(product_dir: str | Path) -> dict:
@@ -68,6 +98,27 @@ def world_amounts(world: dict, order_id: str | None, line_id: str | None) -> lis
                 walk(x, in_line, depth + 1)
     walk(world)
     return line_found if line_id and line_found else found
+
+
+def count_rule_block(mold: dict, world: dict, schemas: dict) -> str | None:
+    """Why money may not move under a count hand-off rule ("more than 3 returns ... in
+    the last 90 days"): the world's history read shows the count is reached, or the read
+    exists in the world but was not made. None when no such rule blocks."""
+    from .gather import is_read
+    for r in handoff_rules(mold):
+        for m in COUNT_RULE.finditer(str(r.get("text") or "")):
+            op, n, noun = m.group(1).lower(), int(m.group(2)), m.group(3).lower()
+            stem = noun.rstrip("s")[:6]
+            reads = [t for t, sc in schemas.items() if stem in t and is_read(t, sc)]
+            if not reads:
+                continue
+            got = [history_count(world[t]) for t in reads if t in world]
+            if not got or all(c is None for c in got):
+                return f"hand-off rule {r['id']} needs {reads[0]}, which was not read"
+            c = max(x for x in got if x is not None)
+            if (c >= n) if op == "at least" else (c > n):
+                return f"hand-off rule {r['id']}: {c} {noun} ({op} {n}); a person decides"
+    return None
 
 
 class ModelPolicy:
@@ -142,6 +193,9 @@ class FallbackDesk(ProductDesk):
             f"needs approval in {cfg.get('approval_channel')}; code adds the request itself.",
             "Days count from the delivery day as day 0; today is given.",
             "Answer ONE JSON object: {\"actions\": [...], \"rules\": [rule ids applied], "
+            "\"screen\": {rule id: true if it applies to this ticket, false if the world data "
+            "shows it does not, null if you cannot tell} for EVERY one of these hand-off "
+            f"rules: {[r['id'] for r in handoff_rules(self.mold)]}, "
             "\"summary\": short text, \"confidence\": 0.0-1.0}. Each action is one of:",
             '{"kind": "reply", "text": message to the customer}',
             '{"kind": "set_status", "status": e.g. "solved" or "pending"}',
@@ -189,7 +243,10 @@ class FallbackDesk(ProductDesk):
         for a in obj["actions"]:
             if not isinstance(a, dict) or not isinstance(a.get("kind"), str):
                 raise InvalidAnswer("action without a kind")
+        screen = obj.get("screen") if isinstance(obj.get("screen"), dict) else {}
         return {"actions": obj["actions"], "confidence": float(conf),
+                "screen": {str(k)[:20]: v for k, v in screen.items()
+                           if v is None or isinstance(v, bool)},
                 "rules": [str(r)[:20] for r in obj.get("rules") or []][:10],
                 "summary": str(obj.get("summary") or "")[:300]}
 
@@ -208,6 +265,9 @@ class FallbackDesk(ProductDesk):
         actions: list[Action] = []
         order_id = (ctx.get("variables") or {}).get("order_id")
         for raw in proposal["actions"]:
+            raw = self.normalise(raw, tools)
+            if raw is None:
+                continue        # an approval request: code adds its own (guard)
             kind = raw["kind"]
             if kind in ("reply", "note"):
                 text = str(raw.get("text") or "").strip()
@@ -261,7 +321,60 @@ class FallbackDesk(ProductDesk):
                         "tried to instruct the desk; it was treated as data only."}))
         if not actions:
             return self.person("model proposed nothing", rules)
+        if any(a.params.get("money") for a in actions):
+            why = self.money_unconfirmed(proposal, ctx)
+            if why:
+                return self.person(why, rules)
         return Decision(actions=actions, rules=rules, summary=proposal["summary"] or "handled")
+
+    # ------------------------------------------------------------ money needs confirmation
+    def money_unconfirmed(self, proposal: dict, ctx: dict) -> str | None:
+        """Why money may not move on this proposal, or None. Money moves only when the
+        mold's rules and the world's data confirm it (run 01a283e4: a refund went to a
+        customer with 4 returns in 90 days, a hand-off case under the mold's rules)."""
+        rule_ids = {str(r.get("id")) for r in self.mold.get("rules") or [] if isinstance(r, dict)}
+        cited = [r for r in proposal["rules"] if r in rule_ids]
+        if rule_ids and not cited:
+            return "money proposed without citing a rule of the mold"
+        world = ctx.get("world") or {}
+        failed = [k for k, v in world.items() if isinstance(v, dict) and v.get("error")]
+        if failed:
+            return f"world read failed ({', '.join(sorted(failed))}): no money on partial data"
+        screen = proposal.get("screen") or {}
+        for r in handoff_rules(self.mold):
+            rid = str(r["id"])
+            if screen.get(rid) is not False:
+                return (f"hand-off rule {rid} " + ("applies" if screen.get(rid) else
+                                                   "was not ruled out") + "; a person decides")
+        return count_rule_block(self.mold, world, self._world_schemas())
+
+    @staticmethod
+    def _is_read(name: str, schema: dict) -> bool:
+        from .gather import is_read
+        return is_read(name, schema)
+
+    @staticmethod
+    def normalise(raw: dict, tools: dict) -> dict | None:
+        """A world tool's name used as the kind ("payments_refund", "helpdesk_reply") is
+        read as what it means; approval requests are left to code (run 01a283e4 handed
+        about 12 tickets to a person for "unknown action 'payments_refund'")."""
+        kind = str(raw.get("kind") or "")
+        tool = str(raw.get("tool") or "") if kind == "call" else kind
+        if tool.endswith("request_approval"):
+            return None
+        rest = {k: v for k, v in raw.items() if k not in ("kind", "tool")}
+        args = raw.get("args") if isinstance(raw.get("args"), dict) else {}
+        for suffix, as_kind in (("_reply", "reply"), ("_note", "note"),
+                                ("_set_status", "set_status"), ("_post", "post")):
+            if tool.endswith(suffix) and tool != kind or (kind == tool and kind.endswith(suffix)):
+                return {**args, **rest, "kind": as_kind,
+                        **({"text": args.get("text") or args.get("body") or rest.get("text")}
+                           if as_kind in ("reply", "note", "post") else {})}
+        if kind != "call" and kind in tools:
+            return {**rest, "kind": "call", "tool": kind,
+                    "args": args or {k: v for k, v in rest.items()
+                                     if k not in ("amount_cents", "line_id")}}
+        return raw
 
     # ------------------------------------------------------------ mapping "call:<tool>"
     def _mapped(self, action, subject, order_id):

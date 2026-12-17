@@ -39,7 +39,7 @@ from .facts import FactsReader
 from .gather import gather, schemas_of
 from .models import BUILTIN_KINDS, Action, Decision, fmt_cents
 from .reader import reading_window
-from .world import WorldShapeError, first
+from .world import ServiceUnavailable, WorldRefused, WorldShapeError, first
 
 log = logging.getLogger("kit.product")
 
@@ -315,7 +315,24 @@ class ProductDesk(BaseDesk):
         return self.policy_version, self.cfg
 
     # ------------------------------------------------------------ guard
-    def guard(self, decision: Decision, cfg: dict, subject: str) -> Decision:
+    def money_rails(self, decision: Decision, world: dict | None) -> str | None:
+        """Code rails on money for any policy (built or model): an amount never above
+        what the world reports for that line or order, and no money where a count
+        hand-off rule is reached or its history read is missing."""
+        from .fallback import count_rule_block, world_amounts
+        money = [a for a in decision.actions + decision.held if self.is_money(a)]
+        if not money or world is None:
+            return None
+        for a in money:
+            backing = world_amounts(world, None, a.line_id)
+            if backing and a.amount_cents > max(backing):
+                return (f"{a.kind} {fmt_cents(a.amount_cents)} is above what the world "
+                        f"reports for {a.line_id or 'the order'}")
+        from .gather import schemas_of
+        return count_rule_block(self.mold, world, schemas_of(self.world))
+
+    def guard(self, decision: Decision, cfg: dict, subject: str,
+              world: dict | None = None) -> Decision:
         """Code-enforced safety, whatever the policy (or a model) proposed:
         - every action must map to a world call;
         - money is positive int cents;
@@ -326,6 +343,13 @@ class ProductDesk(BaseDesk):
                 raise ValueError(f"action {a.kind} has no world call")
             if self.is_money(a) and a.amount_cents <= 0:
                 raise ValueError(f"money action {a.kind} without a positive amount")
+        why = self.money_rails(decision, world)
+        if why:
+            return Decision(actions=[Action("note", rules=["safety"], params={
+                "text": f"Automatic handling stopped: {why}. Please handle."}),
+                Action("hand_to_person", rules=["safety"], params={"reason": why})],
+                rules=decision.rules + ["safety"], summary=f"handed to a person: {why}",
+                policy_version=decision.policy_version)
         limit = moldlib.approval_limit(cfg)
         money_now = [a for a in decision.actions if self.is_money(a)]
         over = [a for a in money_now if limit is None or a.amount_cents > limit]
@@ -360,7 +384,17 @@ class ProductDesk(BaseDesk):
         if not ticket_id:
             raise BadRequest("payload has no ticket_id")
         today = parse_day(virtual_now)
-        raw = self.world.call("helpdesk_get_ticket", {"ticket_id": ticket_id})
+        try:
+            raw = self.world.call("helpdesk_get_ticket", {"ticket_id": ticket_id})
+        except (ServiceUnavailable, WorldRefused) as e:
+            # A re-sent ticket during a network blip (or after the world closed): answer
+            # from the stored decision when there is one, instead of failing with a 503.
+            row = self.state.latest_finished_decision(ticket_id)
+            if row and row["result"]:
+                log.warning("%s: world unavailable (%s); answered from the stored decision",
+                            ticket_id, type(e).__name__)
+                return {**row["result"], "from_stored_decision": True}
+            raise
         ticket = ticket_view(raw, ticket_id)
         msg_key = hashlib.sha256(ticket["text"].encode()).hexdigest()[:16]
         with self._lock(f"ticket:{ticket_id}"):
@@ -378,7 +412,8 @@ class ProductDesk(BaseDesk):
             variables = {"ticket_id": ticket_id, "order_id": order_id,
                          "customer_id": ticket["customer_id"] or None,
                          "customer": ticket["customer_id"] or ticket["customer_email"] or None,
-                         "email": ticket["customer_email"] or None}
+                         "email": ticket["customer_email"] or None,
+                         "days": moldlib.lookback_days(self.mold)}
             reads = self._reads("ticket.created")
             world = gather(self.world, variables, reads,
                            have={"helpdesk_get_ticket": raw})
@@ -387,7 +422,7 @@ class ProductDesk(BaseDesk):
                    "today": today.isoformat(), "policy_version": cfg_name,
                    "deadline": read_by}
             decision = self._decide(lambda: self.policy_mod.decide(facts, ctx, cfg), ticket_id)
-            decision = self.guard(decision, cfg, ticket_id)
+            decision = self.guard(decision, cfg, ticket_id, world)
             inputs = {"facts": facts, "order_id": order_id, "virtual_time": str(virtual_now),
                       "policy_version": cfg_name, "order": {"order_id": order_id}}
             if not self.state.start_decision(ticket_id, msg_key, cfg_name, self.version, inputs,
@@ -410,7 +445,7 @@ class ProductDesk(BaseDesk):
             return as_decision(fn())
         except Exception as e:
             log.exception("policy failed for %s", subject)
-            why = f"policy error {type(e).__name__}"
+            why = f"policy error {type(e).__name__}: {str(e)[:120]}"
             return Decision(actions=[Action("note", params={"text": f"Automatic handling "
                                                             f"stopped: {why}. Please handle."}),
                                      Action("hand_to_person", params={"reason": why})],

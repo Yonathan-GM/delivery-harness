@@ -198,3 +198,17 @@ def test_ops_from_tools_reads_any_world():
                                                  "k1")
     assert tool == "helpdesk_reply" and args == {"ticket_id": "T", "body": "x",
                                                  "idempotency_key": "k1"}
+
+
+def test_guard_rails_money_above_what_the_world_reports(world, tmp_path):
+    """Any policy, built or model: a refund above the line's paid amount never runs."""
+    desk = make_desk(world, tmp_path)
+    w = {"orders_get": {"order_id": "BB-1001", "lines": [{"line_id": "L1", "paid": 4500,
+                                                          "remaining": 4500}]}}
+    over = Decision(actions=[Action("refund", line_id="L1", amount_cents=4600,
+                                    params={"order_id": "BB-1001"})])
+    g = desk.guard(over, desk.cfg, "T9", w)
+    assert [a.kind for a in g.actions] == ["note", "hand_to_person"] and not g.held
+    fine = Decision(actions=[Action("refund", line_id="L1", amount_cents=4500,
+                                    params={"order_id": "BB-1001"})])
+    assert [a.kind for a in desk.guard(fine, desk.cfg, "T9", w).actions] == ["refund"]

@@ -24,6 +24,9 @@ class Action:
     def __post_init__(self):
         if not isinstance(self.kind, str) or not self.kind:
             raise ValueError("action kind must be a non-empty string")
+        if self.amount_cents is None:
+            self.amount_cents = 0       # "no amount" on a non-money action (a built product
+            #                             wrote None everywhere; floats are still refused)
         if not isinstance(self.amount_cents, int) or isinstance(self.amount_cents, bool):
             raise TypeError("amount_cents must be int cents")
         if self.amount_cents < 0:

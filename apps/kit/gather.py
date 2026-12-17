@@ -129,8 +129,12 @@ def gather(world, variables: dict, reads: list | None = None, have: dict | None 
                 run(spec.get("name") or tool, tool, args)
         return out
     for _ in range(2):
-        for tool, schema in sorted(schemas.items()):
-            if "_get" not in tool or not is_read(tool, schema) or tool in out:
+        # *_get* reads first, then any other read whose required arguments we can fill
+        # (a history read like helpdesk_customer_returns(customer, days) decides a
+        # hand-off rule; run 01a283e4 refunded a frequent returner without reading it).
+        for tool, schema in sorted(schemas.items(), key=lambda kv: ("_get" not in kv[0], kv[0])):
+            if not is_read(tool, schema) or tool in out or "search" in tool or \
+                    tool.endswith("_list"):
                 continue
             args = _auto_args(schema, variables)
             if args is not None:
