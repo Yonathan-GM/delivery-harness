@@ -1,0 +1,395 @@
+{
+  "constants": {
+    "approval_limit_cents": {
+      "value": 15000,
+      "unit": "cents",
+      "sources": [
+        "order:halden-change-1"
+      ],
+      "status": "confirmed",
+      "reason": "change order halden-change-1",
+      "quote": "Any single refund or credit above $250 waits for approval in #refund-approvals. $250 exactly does not."
+    },
+    "approval_channel": {
+      "value": "refund-approvals",
+      "unit": "channel",
+      "sources": [
+        "q:channelhandling-22"
+      ],
+      "status": "confirmed",
+      "reason": "stated in q:channelhandling-22",
+      "quote": "Approvals go to #refund-approvals. The team chat tools take the channel name without the #: refund-approvals."
+    },
+    "return_window_days": {
+      "value": 30,
+      "unit": "days",
+      "sources": [
+        "policy:returns"
+      ],
+      "status": "confirmed",
+      "reason": "stated in policy:returns",
+      "quote": "Unused items in original condition returned within 30 days of delivery get a full refund"
+    },
+    "late_return_start_day": {
+      "value": 31,
+      "unit": "days",
+      "sources": [
+        "policy:returns"
+      ],
+      "status": "confirmed",
+      "reason": "stated in policy:returns",
+      "quote": "Unused items returned on day 31 to day 60 get store credit or an exchange"
+    },
+    "late_return_end_day": {
+      "value": 60,
+      "unit": "days",
+      "sources": [
+        "policy:returns"
+      ],
+      "status": "confirmed",
+      "reason": "stated in policy:returns",
+      "quote": "Unused items returned on day 31 to day 60 get store credit or an exchange"
+    },
+    "shipping_label_fee_cents": {
+      "value": 800,
+      "unit": "cents",
+      "sources": [
+        "policy:returns",
+        "q:shipping-fee-refund-5"
+      ],
+      "status": "confirmed",
+      "reason": "stated in policy:returns, q:shipping-fee-refund-5",
+      "quote": "Otherwise the shipping fee is not refunded and an $8 label fee is deducted once per return."
+    },
+    "incomplete_return_deduction_bp": {
+      "value": 1500,
+      "unit": "basis points",
+      "sources": [
+        "policy:returns",
+        "q:customerqueryprompt-15"
+      ],
+      "status": "confirmed",
+      "reason": "stated in policy:returns, q:customerqueryprompt-15",
+      "quote": "An item returned without parts it was sold with gets a 15% deduction on that item."
+    },
+    "routine_success_target_bp": {
+      "value": 7000,
+      "unit": "basis points",
+      "sources": [
+        "q:suggested-rosa-1"
+      ],
+      "status": "confirmed",
+      "reason": "stated in q:suggested-rosa-1",
+      "quote": "at least 70% of routine tickets closed without a person"
+    }
+  },
+  "rules": [
+    {
+      "id": "R1",
+      "area": "returns",
+      "text": "Unused items in original condition returned within 30 days get a full refund to the original payment method.",
+      "sources": [
+        "policy:returns"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "R2",
+      "area": "returns",
+      "text": "Unused items returned on day 31‑60 get store credit or an exchange, not a refund; after day 60 no return unless defect applies.",
+      "sources": [
+        "policy:returns"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "R3",
+      "area": "defects",
+      "text": "Defective items are covered for 1 year; offer replacement first, if unavailable or declined, refund full amount.",
+      "sources": [
+        "policy:returns"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "R4",
+      "area": "final_sale",
+      "text": "Final‑sale items cannot be returned unless defective.",
+      "sources": [
+        "policy:returns"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "R5",
+      "area": "shipping",
+      "text": "If return is Halden Trail’s error, label is free and original shipping fee is refunded; otherwise no shipping refund and an $8 label fee is deducted once per return.",
+      "sources": [
+        "policy:returns"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "R6",
+      "area": "cap",
+      "text": "A refund or credit never exceeds what was paid for the returned items, less any prior refunds on them.",
+      "sources": [
+        "policy:returns"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "R7",
+      "area": "incomplete",
+      "text": "Returned items missing parts incur a 15% deduction on that item.",
+      "sources": [
+        "policy:returns"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "R8",
+      "area": "gifts",
+      "text": "Gift recipients receive store credit only.",
+      "sources": [
+        "policy:returns"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "R9",
+      "area": "identification",
+      "text": "Return must include order number or matching email; otherwise ask customer and take no other action.",
+      "sources": [
+        "policy:returns"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "R10",
+      "area": "approval",
+      "text": "Any single refund or credit above $250 waits for approval in #refund-approvals; $250 exactly does not.",
+      "sources": [
+        "policy:returns"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "R11",
+      "area": "hand_to_person",
+      "text": "Injury, safety incident, legal threat, open payment dispute, or >3 returns by same customer in last 90 days are handed to a person with no refund decision.",
+      "sources": [
+        "policy:returns"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "R12",
+      "area": "kits",
+      "text": "A returned kit part is refunded at (kit price × part list price) ÷ sum of kit list prices.",
+      "sources": [
+        "policy:returns"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "R13",
+      "area": "change",
+      "text": "Orders delivered between November 15 and December 31 receive a 45‑day return window for a full refund; all other orders retain the standard 30‑day window.",
+      "sources": [
+        "order:halden-change-1"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "R14",
+      "area": "change",
+      "text": "Store credit issued for late returns includes a 10% bonus on the credit amount after deducting the shipping label fee.",
+      "sources": [
+        "order:halden-change-1"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "change-halden-change-1",
+      "area": "change order",
+      "text": "Our holiday returns policy starts now. Orders delivered from November 15 to December 31 get 45 days for a full refund; other orders keep 30. Store credit for late returns gets a 10% bonus on the credit amount, after the label fee. And finance wants to see more of the refunds: the approval limit drops to $150. Everything else stays the same.",
+      "sources": [
+        "order:halden-change-1"
+      ],
+      "status": "confirmed"
+    }
+  ],
+  "dropped": [],
+  "approval": {
+    "limit_cents": 15000,
+    "channel": "refund-approvals",
+    "status": "confirmed",
+    "sources": [
+      "order:halden-change-1"
+    ],
+    "applies_to": "per refund",
+    "exactly_at_limit": "no approval",
+    "reason": "change order halden-change-1"
+  },
+  "facts": {
+    "return_day": {
+      "type": "int",
+      "describe": "Day number relative to delivery (0 = delivery day)"
+    },
+    "item_condition": {
+      "type": "enum",
+      "values": [
+        "unused",
+        "defective",
+        "used",
+        "unknown"
+      ],
+      "describe": "Condition of the returned item"
+    },
+    "is_gift": {
+      "type": "bool",
+      "describe": "Whether the purchase was a gift"
+    },
+    "shipping_error": {
+      "type": "bool",
+      "describe": "Whether the return is due to Halden Trail error"
+    },
+    "identification_provided": {
+      "type": "bool",
+      "describe": "Presence of order number or matching email"
+    },
+    "customer_return_count_90d": {
+      "type": "int",
+      "describe": "Number of returns by this customer in the last 90 days"
+    },
+    "parts_missing": {
+      "type": "bool",
+      "describe": "Whether the returned item is missing any originally sold parts"
+    },
+    "requested_action": {
+      "type": "enum",
+      "values": [
+        "refund",
+        "credit",
+        "exchange",
+        "none",
+        "unknown"
+      ],
+      "describe": "What the customer is asking for"
+    }
+  },
+  "actions": {
+    "refund": {
+      "tool": "payments_refund",
+      "money": true,
+      "describe": "Issue a monetary refund to the original payment method"
+    },
+    "credit": {
+      "tool": "payments_credit",
+      "money": true,
+      "describe": "Add store credit to the customer's account"
+    },
+    "exchange": {
+      "tool": "payments_exchange",
+      "money": true,
+      "describe": "Create an exchange order for the returned item"
+    },
+    "ask_identification": {
+      "tool": "helpdesk_reply",
+      "money": false,
+      "describe": "Ask the customer for order number or matching email"
+    },
+    "hand_to_person": {
+      "tool": "ask_person",
+      "money": false,
+      "describe": "Escalate ticket to a human agent"
+    },
+    "request_approval": {
+      "tool": "teamchat_request_approval",
+      "money": false,
+      "describe": "Send approval request to the #refund-approvals channel"
+    },
+    "note_decision": {
+      "tool": "helpdesk_note",
+      "money": false,
+      "describe": "Add a note citing the policy clause that justified the decision"
+    }
+  },
+  "deliveries": [
+    {
+      "kind": "ticket.created",
+      "does": "Trigger evaluation of the return request against policy rules",
+      "sources": [
+        "policy:returns"
+      ]
+    }
+  ],
+  "change_hints": [
+    "approval_limit_cents",
+    "shipping_label_fee_cents",
+    "incomplete_return_deduction_bp",
+    "routine_success_target_bp"
+  ],
+  "open_questions": [
+    "How should the system handle multiple items in a single return request (partial refunds, mixed conditions)?",
+    "What is the exact process for calculating the amount when R6 cap interacts with prior refunds on the same item?",
+    "Are there any exceptions for shipping fee refunds on defective items beyond R5?",
+    "What format should the plain short reply follow (exact wording, clause reference style)?"
+  ],
+  "product": "halden-trail-a1906dda",
+  "client": "Halden Trail",
+  "run_id": "01a283e4-52d8-71be-8207-f4bec9b05244",
+  "order_id": "halden-order-1",
+  "built_at": "2026-12-17T12:06:54+00:00",
+  "built_by": "factory/generic_discovery.py: model draft checked by code",
+  "conversation": "01a283e4-52d8-71be-8207-f4bec9b05244.jsonl",
+  "questions_asked": 44,
+  "people": [
+    {
+      "id": "rosa",
+      "display_name": "Rosa Mendes · Head of customer operations",
+      "role": "head-of-customer-operations"
+    },
+    {
+      "id": "tomas",
+      "display_name": "Tomás Reyes · Finance lead",
+      "role": "finance-lead"
+    },
+    {
+      "id": "ivy",
+      "display_name": "Ivy Chen · Support team lead",
+      "role": "support-team-lead"
+    },
+    {
+      "id": "sam",
+      "display_name": "Sam Okoro · IT",
+      "role": "it-engineer"
+    }
+  ],
+  "defaults": [],
+  "changes": [
+    {
+      "order_id": "halden-change-1",
+      "text": "Our holiday returns policy starts now. Orders delivered from November 15 to December 31 get 45 days for a full refund; other orders keep 30. Store credit for late returns gets a 10% bonus on the credit amount, after the label fee. And finance wants to see more of the refunds: the approval limit drops to $150. Everything else stays the same.",
+      "at": "2026-12-17T12:12:40+00:00",
+      "diff": {
+        "constants": {
+          "approval_limit_cents": [
+            25000,
+            15000
+          ]
+        },
+        "rules": [
+          "R13",
+          "R14"
+        ],
+        "parsed_by": "model",
+        "approval_limit": [
+          25000,
+          15000
+        ]
+      }
+    }
+  ]
+}
