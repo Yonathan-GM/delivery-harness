@@ -191,16 +191,16 @@ async def new_product(f, order: dict, product_id: str) -> None:
                             run_id=order.get("run_id"), base_url=run.url, model_gateway=gateway)
     f.router.switch(product_id, version)
     f.store.set_live(product_id, version)
+    # live and healthy (deployer.start waits for /health): report first, records after
+    notes = (f"{client_name} desk {version}: {desk} desk on the harness kit "
+             f"(harness {harness_commit[:12]}); mold {len(mold.get('rules') or [])} rules")
+    release = release_record(product_id, version, release_sha, repo.web_url, notes)
+    await f._mark_build_complete(order, product_id, world, release, release_sha)
     f._stage(order, product_id, "deploy", t0, "live", release_sha,
              note=f"{version} {policy} pid {run.proc.pid}; harness {harness_commit[:12]}")
     if desk == "fallback":
         f.records.stage(product=product_id, stage="fallback", outcome="used", seconds=0.0,
                         commit=release_sha, run_id=run_id, order_id=oid, note=why)
-
-    notes = (f"{client_name} desk {version}: {desk} desk on the harness kit "
-             f"(harness {harness_commit[:12]}); mold {len(mold.get('rules') or [])} rules")
-    release = release_record(product_id, version, release_sha, repo.web_url, notes)
-    await f._mark_build_complete(order, product_id, world, release, release_sha)
     f.records.release(product=product_id, version=version, policy=policy, commit=release_sha,
                       virtual_now=order.get("virtual_now"), run_id=order.get("run_id"),
                       order_id=oid, kind="new_product", repo=repo.web_url or repo.remote)
@@ -252,24 +252,21 @@ async def change(f, order: dict, product_id: str, live: dict, deployments: list[
                     note=f"config {name} for tickets opened from {effective_at}: "
                          f"{json.dumps({k: v for k, v in diff.items() if k != 'rules'})[:400]}")
 
-    # 2. product repo: issue + mold, committed
+    # 2. product repo: the mold committed locally (pushed after the report)
     t0 = time.monotonic()
     repo = ProductRepo(f.workdir, product_id, slug_for(str(mold.get("client") or ""),
                                                        product_id))
     try:
-        await asyncio.to_thread(repo.ensure)
-        issue = await asyncio.to_thread(repo.open_issue, f"Change order {oid}",
-                                        f"Run {run_id}.\n\n{order.get('request_text') or ''}")
+        await asyncio.to_thread(repo.ensure)       # the working copy exists: no network
         repo.write({"mold.yaml": moldlib.dump(mold2), "README.md": _readme(mold2, desk)})
-        sha = await asyncio.to_thread(repo.commit, f"#{issue} run {run_id}: change order {oid} "
-                                                   f"({name})")
+        sha = await asyncio.to_thread(repo.commit, f"run {run_id}: change order {oid} ({name})",
+                                      False)
     except (RepoError, OSError) as e:
         f._stage(order, product_id, "repo", t0, "failed", note=str(e)[:300])
         raise f.OrderFailed(f"product repo: {e}") from e
-    f._stage(order, product_id, "repo", t0, repo.kind, sha, note=f"issue #{issue}")
-    (f.records.root / "mold" / f"{repo.slug}.yaml").write_text(moldlib.dump(mold2))
+    t_repo = time.monotonic() - t0
 
-    # 3. gate, 4. next version beside the old one, switch, report
+    # 3. gate, 4. next version beside the old one, switch, report at once
     f._set(order, "testing", "gate")
     harness_commit = await f._run_gate(order, product_id)
     f._set(order, "deploying", "deploy")
@@ -288,13 +285,29 @@ async def change(f, order: dict, product_id: str, live: dict, deployments: list[
                             run_id=order.get("run_id"), base_url=run.url, model_gateway=gateway)
     old = f.router.switch(product_id, version)
     f.store.set_live(product_id, version)
+    await f._report_change_live(order, product_id, world, version, sha)
+
+    # after the report: records, push, issue
     f._stage(order, product_id, "switch", t0, "live", sha,
              note=f"{old} -> {version} ({policy}); harness {harness_commit[:12]}")
-    await f._report_change_live(order, product_id, world, version, sha)
+    t0 = time.monotonic()
+    issue = None
+    try:
+        await asyncio.to_thread(repo.push)
+        issue = await asyncio.to_thread(
+            repo.open_issue, f"Change order {oid}",
+            f"Run {run_id}.\n\n{order.get('request_text') or ''}\n\n"
+            f"Released as {version} from {sha}.")
+        await asyncio.to_thread(repo.close_issue, issue, f"Released {version} ({sha[:12]}).")
+        f._stage(order, product_id, "repo", t0, repo.kind, sha,
+                 note=f"issue #{issue}; pushed after the report; local commit {t_repo:.1f} s")
+    except (RepoError, OSError) as e:
+        f._stage(order, product_id, "repo", t0, "failed", sha,
+                 note=f"push/issue after the report: {str(e)[:300]}")
+    (f.records.root / "mold" / f"{repo.slug}.yaml").write_text(moldlib.dump(mold2))
     f.records.release(product=product_id, version=version, policy=policy, commit=sha,
                       virtual_now=effective_at, run_id=order.get("run_id"), order_id=oid,
                       kind="change", repo=repo.web_url or repo.remote)
-    await asyncio.to_thread(repo.close_issue, issue, f"Released {version} ({sha[:12]}).")
     f._set(order, "live", "live", note=f"{version} live (was {old})",
            release=release_record(product_id, version, sha, repo.web_url,
                                   f"change {oid}: {name}"))

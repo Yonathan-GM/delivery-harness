@@ -40,9 +40,15 @@ def release_record(product_id: str, version: str, commit_sha: str, repo_url: str
     return release
 
 
+# Release calls are time-critical (the run can end minutes after a change): a call
+# that hangs is given up after RELEASE_TIMEOUT_S and retried (idempotent by order_id).
+RELEASE_TIMEOUT_S = 8.0
+
+
 class FactoryWorld:
-    def __init__(self, mcp_url: str, factory_token: str):
-        self._mcp = McpClient(mcp_url, factory_token, client_name="trp2-factory")
+    def __init__(self, mcp_url: str, factory_token: str, timeout: float = RELEASE_TIMEOUT_S):
+        self._mcp = McpClient(mcp_url, factory_token, timeout=timeout,
+                              client_name="trp2-factory")
 
     def list_tools(self) -> list[dict]:
         return self._mcp.list_tools()

@@ -152,15 +152,20 @@ class ProductRepo:
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text)
 
-    def commit(self, message: str) -> str:
-        """Commit everything in the working copy, push, return the sha."""
+    def commit(self, message: str, push: bool = True) -> str:
+        """Commit everything in the working copy (and push unless push=False: a change
+        order pushes after report_change_live), return the sha."""
         self.git("add", "-A")
         if self.git("status", "--porcelain"):
             self.git("commit", "-q", "-m", message)
         elif not self.git("rev-parse", "--verify", "-q", "HEAD", check=False):
             self.git("commit", "-q", "--allow-empty", "-m", message)
-        self.git("push", "-q", "origin", "HEAD:main")
+        if push:
+            self.push()
         return self.git("rev-parse", "HEAD")
+
+    def push(self) -> None:
+        self.git("push", "-q", "origin", "HEAD:main")
 
     def checkout(self, sha: str, version: str) -> Path:
         """A clean copy of commit sha at releases/<version> (what the version runs)."""

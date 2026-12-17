@@ -115,7 +115,7 @@ def test_an_older_store_is_migrated(tmp_path):
     assert store.get_order("o1")["product_id"] == "p9"
 
 
-def test_restart_restores_open_runs_and_the_latest_only(tmp_path, allow_dirty):  # noqa: F811
+def test_restart_restores_open_runs_only(tmp_path, allow_dirty):  # noqa: F811
     run = Run(tmp_path, gate=quick_gate())
     try:
         pids = {}
@@ -129,13 +129,15 @@ def test_restart_restores_open_runs_and_the_latest_only(tmp_path, allow_dirty): 
         run.factory.deployer.stop_all()
         run.start_front_door(gate=quick_gate())
         started = asyncio.run(run.factory.recover())
-        assert sorted(started) == sorted([(pids["run-open"], "1.0.0"),
-                                          (pids["run-latest"], "1.0.0")])
+        # the most recent run is closed too: not restored (yesterday's run stays down)
+        assert started == [(pids["run-open"], "1.0.0")]
         assert run.store.deployments(pids["run-closed"]) == []
+        assert run.store.deployments(pids["run-latest"]) == []
         skipped = [r for r in run.records.ledger() if r["stage"] == "recover"
                    and r["outcome"] == "skipped"]
-        assert [r["product"] for r in skipped] == [pids["run-closed"]]
-        r = run.deliver(pids["run-latest"], "x", {}, "2026-12-14T09:00:00Z")
+        assert sorted(r["product"] for r in skipped) == sorted([pids["run-closed"],
+                                                                pids["run-latest"]])
+        r = run.deliver(pids["run-open"], "x", {}, "2026-12-14T09:00:00Z")
         assert r["status"] == "handled"
     finally:
         run.close()

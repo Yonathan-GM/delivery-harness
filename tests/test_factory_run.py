@@ -183,7 +183,7 @@ class Run:
 
     def world_arg(self):
         return {"mcp_url": f"{self.world_url}/mcp", "factory_token": FACTORY_TOKEN,
-                "app_token": APP_TOKEN, "expires_at": "2026-12-20T00:00:00Z"}
+                "app_token": APP_TOKEN, "expires_at": "2099-01-01T00:00:00Z"}
 
     def submit(self, **order):
         return call(self.url, "submit_order", order)

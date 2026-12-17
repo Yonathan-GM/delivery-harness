@@ -1,7 +1,15 @@
-"""mark_build_complete and report_change_live arguments (docs/simhours-factory-guide.md)."""
+"""mark_build_complete and report_change_live arguments (docs/simhours-factory-guide.md);
+report_change_live right after the switch, a refusal recorded (not raised), order -> report
+time in the ledger; a hung call is retried within seconds."""
+import asyncio
+import time
+from types import SimpleNamespace
+
 import pytest
 
-from factory.mcp import FactoryWorld, check_sha, release_record
+from apps.kit.world import WorldRefused
+from factory.mcp import RELEASE_TIMEOUT_S, FactoryWorld, check_sha, release_record
+from factory.orders import Factory
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
 
@@ -57,3 +65,49 @@ def test_report_change_live_sends_the_change_order_version_and_sha():
     with pytest.raises(ValueError):
         w.report_change_live("ord-change-2", "1.1.0", "not-a-sha")
     assert len(w._mcp.calls) == 1  # nothing sent for a bad sha
+
+
+# ---------------------------------------------------------------- timing and refusals
+URL = "https://world.example/mcp"
+
+
+def fake_factory(client):
+    stages = []
+    f = SimpleNamespace(world_client=lambda url, token: client,
+                        _stage=lambda order, pid, stage, t0, outcome, commit=None, note="", **k:
+                        stages.append((stage, outcome, note)),
+                        _since_order=Factory._since_order)
+    return f, stages
+
+
+class Refusing:
+    def report_change_live(self, *a):
+        raise WorldRefused('report_change_live: {"code": "run_ended"}')
+
+
+class Ok:
+    def report_change_live(self, *a):
+        return {"ok": True}
+
+
+def test_a_refused_report_is_recorded_not_raised():
+    f, stages = fake_factory(Refusing())
+    order = {"order_id": "c1", "_t_received": time.monotonic() - 3}
+    ok = asyncio.run(Factory._report_change_live(f, order, "p", {"mcp_url": URL}, "1.1.0",
+                                                 "a" * 40))
+    assert ok is False
+    (stage, outcome, note), = stages
+    assert (stage, outcome) == ("report_change_live", "failed")
+    assert "run_ended" in note and "order -> report 3." in note
+
+
+def test_report_time_from_order_is_in_the_ledger():
+    f, stages = fake_factory(Ok())
+    order = {"order_id": "c1", "_t_received": time.monotonic() - 1.5}
+    assert asyncio.run(Factory._report_change_live(f, order, "p", {"mcp_url": URL}, "1.1.0",
+                                                   "b" * 40))
+    assert stages[0][:2] == ("report_change_live", "ok") and "order -> report 1." in stages[0][2]
+
+
+def test_release_calls_give_up_on_a_hung_attempt_quickly():
+    assert RELEASE_TIMEOUT_S <= 10

@@ -190,6 +190,16 @@ def _run(run: BrindleRun):
     head2 = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True,
                            text=True).stdout.strip()
     assert w.releases[-1]["commit_sha"] == head2 != head
+    # report_change_live right after the switch: no repo network, records or issue before it
+    rows = [r for r in run.records.ledger() if r["order_id"] == "bb-change-1"]
+    stages = [r["stage"] for r in rows]
+    assert stages.index("report_change_live") < stages.index("switch") < stages.index("repo")
+    rep = rows[stages.index("report_change_live")]
+    assert rep["outcome"] == "ok" and "order -> report" in rep["note"]
+    assert "pushed after the report" in rows[stages.index("repo")]["note"]
+    remote_head = subprocess.run(["git", "ls-remote", "origin", "main"], cwd=repo,
+                                 capture_output=True, text=True).stdout.split()[0]
+    assert remote_head == head2                                  # pushed afterwards
     r5 = run.deliver(pid, "ticket.created", {"ticket_id": "T5"}, "2027-01-11T12:30:00Z", "r5")
     assert r5["status"] == "deferred" and r5["served_by_version"] == "1.1.0"   # $45 > $40
     assert list(run.factory.deployer.running[pid]) == ["1.1.0"]

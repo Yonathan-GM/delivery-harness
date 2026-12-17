@@ -10,6 +10,11 @@ from pathlib import Path
 SRC = Path(__file__).parent / "product"
 mode = os.environ.get("FAKE_CLAUDE_MODE", "good")
 cwd = Path.cwd()
+if mode == "nothing":   # like the rehearsal: denied, wrote nothing
+    print(json.dumps({"type": "result", "is_error": False, "num_turns": 3,
+                      "result": "I couldn't read BUILD.md.", "total_cost_usd": 0.01,
+                      "permission_denials": [{"tool_name": "Read"}], "modelUsage": {}}))
+    sys.exit(0)
 shutil.copytree(SRC / "product", cwd / "product", dirs_exist_ok=True)
 if mode == "broken":   # refunds everything in full, whatever the day
     p = cwd / "product" / "policy.py"

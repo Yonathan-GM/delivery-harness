@@ -229,3 +229,30 @@ def test_a_hand_off_case_does_not_count_for_an_edge():
                          "facts": {"health_issue": True}, "world": order_of("BB-1", "2027-01-10"),
                          "expect": {"to_person": True, "no_money": True}}]}
     assert validate_cases(health, MOLD)[0]["edges"] == []     # day 3, but not a window test
+
+
+def test_deny_rules_never_cover_the_builders_own_working_copy(tmp_path, monkeypatch):
+    """Regression (contract-check rehearsal): the working copy lives under the
+    harness's work/ dir; denying the whole harness denied BUILD.md itself."""
+    import factory.builder as fb
+    harness = tmp_path / "harness"
+    for d in ("apps", "factory", "checks", "work/run-1/checks",
+              "work/products/p1/repo", "work/products/p1/releases/1.0.0", "work/products/p2"):
+        (harness / d).mkdir(parents=True)
+    (harness / "CLAUDE.md").write_text("x")
+    monkeypatch.setattr(fb, "REPO", harness)
+    cwd = harness / "work" / "products" / "p1" / "repo"
+    rules = fb.Builder.deny_rules(cwd, harness / "work" / "run-1" / "checks")
+    paths = [r[r.index("(") + 2:-1].removesuffix("/**") for r in rules]
+    assert not any(cwd.is_relative_to(p) for p in paths)
+    for denied in ("apps", "factory", "checks", "CLAUDE.md", "work/run-1",
+                   "work/products/p2", "work/products/p1/releases"):
+        assert f"Read(/{harness / denied}" in " ".join(rules), denied
+
+
+def test_a_builder_that_writes_nothing_still_leaves_a_gate_record(tmp_path, monkeypatch):
+    b, repo, records, run_dir = _builder(tmp_path, monkeypatch, mode="nothing")
+    out = asyncio.run(b.build({"order_id": "o-b", "run_id": "run-b"}, "prod-b", repo, MOLD, 1))
+    assert out["why"] == "builder wrote no product/policy.py"
+    gate = json.loads((run_dir / "gate.json").read_text())
+    assert gate["passed"] is False and gate["why"] == out["why"]

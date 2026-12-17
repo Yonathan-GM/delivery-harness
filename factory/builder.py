@@ -108,10 +108,32 @@ class Builder:
             env["ANTHROPIC_API_KEY"] = os.environ.get("SIMHOURS_MODEL_API_KEY", "")
         return env
 
-    def claude_cmd(self, prompt: str, checks_dir: Path) -> list[str]:
-        settings = {"permissions": {"deny": [f"Read(/{checks_dir.resolve()}/**)",
-                                             f"Read(/{Path(REPO).resolve()}/**)",
-                                             f"Edit(/{checks_dir.resolve()}/**)"]}}
+    @staticmethod
+    def deny_rules(cwd: Path, checks_dir: Path) -> list[str]:
+        """Read/Edit denied on the checks, the run's own directory and the harness's
+        sources, but never on the builder's working copy (which may live inside the
+        harness's work/ directory)."""
+        cwd, repo = Path(cwd).resolve(), Path(REPO).resolve()
+        paths = {checks_dir.resolve(), checks_dir.resolve().parent}
+        if cwd.is_relative_to(repo):
+            # every harness entry that is not on the way down to cwd
+            here = repo
+            for part in cwd.relative_to(repo).parts:
+                for entry in here.iterdir():
+                    if entry.name != part:
+                        paths.add(entry.resolve())
+                here = here / part
+        else:
+            paths.add(repo)
+        paths = {p for p in paths if not cwd.is_relative_to(p)}
+        rules = []
+        for p in sorted(paths):
+            pat = f"/{p}/**" if p.is_dir() else f"/{p}"
+            rules += [f"Read({pat})", f"Edit({pat})"]
+        return rules
+
+    def claude_cmd(self, prompt: str, checks_dir: Path, cwd: Path | None = None) -> list[str]:
+        settings = {"permissions": {"deny": self.deny_rules(cwd or Path.cwd(), checks_dir)}}
         cmd = [self.claude, "-p", prompt, "--output-format", "json", "--model", self.model,
                "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence",
                "--tools", "Read,Edit,Write,Glob,Grep,Bash",
@@ -125,7 +147,7 @@ class Builder:
     async def run_claude(self, cwd: Path, prompt: str, checks_dir: Path, timeout: float,
                          transcript: Path) -> dict:
         proc = await asyncio.create_subprocess_exec(
-            *self.claude_cmd(prompt, checks_dir), cwd=str(cwd), env=self.claude_env(),
+            *self.claude_cmd(prompt, checks_dir, cwd), cwd=str(cwd), env=self.claude_env(),
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout)
@@ -196,10 +218,17 @@ class Builder:
         cases_path.write_text(json.dumps({"mold_product": mold.get("product"), "cases": cases,
                                           "examiner": info}, indent=2))
         written_hash = _sha256(cases_path)
+        early = None
         if res.get("is_error"):
-            return {"why": f"builder: {str(res.get('result'))[:200]}"}
-        if not (repo.path / "product" / "policy.py").exists():
-            return {"why": "builder wrote no product/policy.py"}
+            early = f"builder: {str(res.get('result'))[:200]}"
+        elif not (repo.path / "product" / "policy.py").exists():
+            early = "builder wrote no product/policy.py"
+        if early:
+            self._gate_record(run_dir, {"passed": False, "why": early,
+                                        "builder_said": str(res.get("result"))[:500],
+                                        "builder_denials": res.get("permission_denials") or []},
+                              cases_path, written_hash, repo)
+            return {"why": early}
         if not cases or info["missing"] or info["boundaries_missing"]:
             gate = {"passed": False, "why": f"rules without a check: {info['missing']}; "
                                             f"boundaries without a check: "
