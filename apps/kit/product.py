@@ -329,21 +329,26 @@ class ProductDesk(BaseDesk):
         limit = moldlib.approval_limit(cfg)
         money_now = [a for a in decision.actions if self.is_money(a)]
         over = [a for a in money_now if limit is None or a.amount_cents > limit]
-        if over and not any(a.kind == "request_approval" for a in decision.actions):
+        if over:
             # Until approved: no money, no promise to the customer, no closing status.
+            # This holds even when the policy asked for approval itself and still put the
+            # money in its actions (a built product did exactly that): its own request is
+            # kept, and the money waits.
+            own = [a for a in decision.actions if a.kind == "request_approval"]
             keep = [a for a in decision.actions if not self.is_money(a)
-                    and a.kind not in ("set_status", "reply")]
+                    and a.kind not in ("set_status", "reply", "request_approval")]
             moved = [a for a in decision.actions if a not in keep]
             total = sum(a.amount_cents for a in money_now)
             why = (f"{', '.join(f'{a.kind} {fmt_cents(a.amount_cents)}' for a in money_now)} "
                    f"for {subject}: above the approval limit "
                    + (fmt_cents(limit) if limit is not None else "(none known)"))
             decision = Decision(
-                actions=keep + [Action("request_approval", amount_cents=total,
-                                       rules=["approval"],
-                                       params={"channel": cfg.get("approval_channel")
-                                               or self.approval_channel, "summary": why[:480]})],
-                held=moved + decision.held, rules=decision.rules + ["approval"],
+                actions=keep + (own[:1] or [Action("request_approval", amount_cents=total,
+                                                   rules=["approval"],
+                                                   params={"channel": cfg.get("approval_channel")
+                                                           or self.approval_channel,
+                                                           "summary": why[:480]})]),
+                held=[a for a in moved if a.kind != "request_approval"] + decision.held, rules=decision.rules + ["approval"],
                 status=decision.status, summary=f"{decision.summary}; waiting for approval",
                 policy_version=decision.policy_version)
         return decision

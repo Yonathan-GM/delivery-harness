@@ -140,6 +140,20 @@ def test_guard_holds_money_a_policy_sends_above_the_limit(world, tmp_path):
         desk.guard(Decision(actions=[Action("teleport")]), desk.cfg, "T9")
 
 
+def test_guard_holds_money_even_when_the_policy_asks_for_approval_itself(world, tmp_path):
+    """A built product (meal-box rehearsal, 2026-12-17) returned request_approval AND the
+    refund in its actions; the guard used to let the money through. Now the money waits
+    and the policy's own request is the only one sent."""
+    desk = make_desk(world, tmp_path)
+    own = Action("request_approval", amount_cents=7500, params={"channel": "refunds",
+                                                                "summary": "BB-1002 $75"})
+    d = Decision(actions=[own, Action("refund", line_id="L1", amount_cents=7500,
+                                      params={"order_id": "BB-1002"})])
+    g = desk.guard(d, desk.cfg, "T9")
+    assert [a.kind for a in g.actions] == ["request_approval"] and g.actions[0] is own
+    assert [a.kind for a in g.held] == ["refund"]
+
+
 def test_unclear_money_answer_is_not_recorded(world, tmp_path):
     world.add_ticket("T1", "cus-1", "ana@example.com", "damaged", "BB-1001")
     desk = make_desk(world, tmp_path)
