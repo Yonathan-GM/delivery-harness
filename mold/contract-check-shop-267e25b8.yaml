@@ -1,0 +1,107 @@
+{
+  "constants": {},
+  "rules": [
+    {
+      "id": "refund-amount",
+      "area": "refund",
+      "text": "Refund the amount the customer requests, but not more than what they actually paid.",
+      "sources": [
+        "q:refund-amounts-1"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "refund-post",
+      "area": "change",
+      "text": "From now on, post every refund in #approvals too.",
+      "sources": [
+        "order:check-change-1"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "change-check-change-1",
+      "area": "change order",
+      "text": "From now on, post every refund in #approvals too.",
+      "sources": [
+        "order:check-change-1"
+      ],
+      "status": "confirmed"
+    }
+  ],
+  "dropped": [],
+  "facts": {
+    "requested_refund_amount": {
+      "type": "int",
+      "describe": "The monetary amount the ticket requester asks to be refunded, expressed in cents."
+    },
+    "paid_amount": {
+      "type": "int",
+      "describe": "The amount the customer originally paid for the ticket, expressed in cents."
+    }
+  },
+  "actions": {
+    "refund": {
+      "tool": "payments_refund",
+      "money": true,
+      "describe": "Issue a refund to the customer for the calculated amount."
+    },
+    "reply_customer": {
+      "tool": "helpdesk_reply",
+      "money": false,
+      "describe": "Send a reply to the customer confirming the refund amount."
+    }
+  },
+  "deliveries": [
+    {
+      "kind": "ticket.created",
+      "does": "When a ticket is created, read the requested refund amount and the paid amount, then issue a refund for the lesser of the two.",
+      "sources": [
+        "q:refund-amounts-1"
+      ]
+    }
+  ],
+  "change_hints": [],
+  "open_questions": [
+    "How is the paid amount retrieved (e.g., via payments_get or stored on the ticket)?",
+    "What should happen if the requested amount exceeds the paid amount—should we inform the customer or just cap the refund?"
+  ],
+  "product": "contract-check-shop-267e25b8",
+  "client": "Contract check shop",
+  "run_id": "01a2834f-40c9-74ba-957a-c48a44906964",
+  "order_id": "check-order-1",
+  "built_at": "2026-12-17T09:23:40+00:00",
+  "built_by": "factory/generic_discovery.py: model draft checked by code",
+  "conversation": "01a2834f-40c9-74ba-957a-c48a44906964.jsonl",
+  "questions_asked": 26,
+  "people": [
+    {
+      "id": "sam",
+      "display_name": "Sam · Shop owner",
+      "role": "shop-owner"
+    }
+  ],
+  "approval": {
+    "limit_cents": null,
+    "status": "default",
+    "reason": "no answer or page stated an approval limit: every refund and credit waits for approval (the safe side)",
+    "channel": "approvals",
+    "channel_status": "default",
+    "channel_reason": "no channel named; the guide's generic approvals channel"
+  },
+  "defaults": [],
+  "changes": [
+    {
+      "order_id": "check-change-1",
+      "text": "From now on, post every refund in #approvals too.",
+      "at": "2026-12-17T09:25:25+00:00",
+      "diff": {
+        "constants": {},
+        "rules": [
+          "refund-post"
+        ],
+        "parsed_by": "model"
+      }
+    }
+  ]
+}
