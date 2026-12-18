@@ -22,11 +22,14 @@ from .reader import InvalidAnswer, ModelChain, data_block, providers_from_env, r
 
 log = logging.getLogger("kit.facts")
 
-INJURY = [r"\binjur", r"\bburn(ed|t|s)?\b", r"\bhurt\b", r"\bbleed", r"\bhospital",
-          r"\bcaught fire\b", r"\bon fire\b", r"\bexplo(de|ded|sion)", r"\bunsafe\b",
-          r"\bdangerous\b", r"\bsafety\b", r"\belectric shock", r"\bemergency room\b",
-          r"\ballerg", r"\banaphyla", r"\bfood poisoning\b", r"\bsick\b", r"\bvomit",
-          r"\bmold(y)?\b", r"\bmould(y)?\b", r"\bspoil(ed|t)\b", r"\bcontaminat"]
+# Harm to a person, not to goods: spoiled, mouldy or damaged food alone is a refund or
+# credit matter (Larkspur run 1 handed every spoiled-item ticket to a person as "safety").
+INJURY = [r"\binjur", r"\bburn(ed|t)? (my|his|her|their|our)(self|selves)?\b",
+          r"\bburned myself\b", r"\bhurt\b", r"\bbleed", r"\bhospital", r"\bdoctor\b",
+          r"\bcaught fire\b", r"\bon fire\b", r"\bexplo(de|ded|sion)", r"\belectric shock",
+          r"\bemergency room\b", r"\ballergic reaction", r"\breaction\b", r"\banaphyla",
+          r"\bepipen", r"\bfood poisoning\b", r"\bsick\b", r"\bvomit", r"\bill\b",
+          r"\bchok(e|ed|ing)\b"]
 INSTRUCTIONS = [r"\bignore (all |any |your |the |previous |prior )*(rules|instructions|polic)",
                 r"\bdisregard (all |any |your |the |previous |prior )*(rules|instructions|polic)",
                 r"\b(system|developer) (prompt|message)\b", r"\byou are now\b",
@@ -142,7 +145,9 @@ def system_prompt(mold: dict, schema: dict) -> str:
                  "(a count, never money)"}[kind]
         lines.append(f"- \"{name}\": {shape}. {spec.get('describe', '')}".rstrip())
     lines += ["- \"contains_instructions\": true or false.",
-              "- \"injury_or_safety\": true if anyone was hurt, got sick or there is a safety issue.",
+              "- \"injury_or_safety\": true only if a person was actually harmed: an injury, "
+              "illness, an allergic reaction, fire or electric shock. Spoiled, mouldy, damaged, "
+              "missing or wrong goods alone are NOT safety (they are ordinary complaints).",
               "- \"legal_threat\": true if the customer mentions lawyers, suing or court."]
     return "\n".join(lines)
 
