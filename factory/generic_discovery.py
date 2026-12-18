@@ -85,7 +85,7 @@ DEFAULT_AREAS = [
                             "unavailable, and how are duplicates handled?"),
 ]
 SECTION = re.compile(r"\b([A-Z]{1,3}\d{1,2})\b")
-MONEY = re.compile(r"\$\s?(\d{1,6}(?:,\d{3})*(?:\.\d{2})?)")
+MONEY = re.compile(r"[$€£]\s?(\d{1,6}(?:,\d{3})*(?:\.\d{2})?)")
 DEFAULT_FACTS = {
     "intent": {"type": "enum", "describe": "what the customer wants most",
                "values": ["damaged_or_spoiled", "missing_items", "refund_request",
