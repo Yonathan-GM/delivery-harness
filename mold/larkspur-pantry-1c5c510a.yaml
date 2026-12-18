@@ -1,0 +1,257 @@
+{
+  "constants": {
+    "change_deadline": {
+      "value": 2,
+      "unit": "days",
+      "sources": [
+        "policy:changes"
+      ],
+      "status": "unverified",
+      "reason": "2 does not appear in policy:changes; check before relying on it",
+      "quote": "You can skip, pause or change your box up to 48 hours before your delivery day."
+    },
+    "refund_window": {
+      "value": 7,
+      "unit": "days",
+      "sources": [
+        "policy:changes"
+      ],
+      "status": "confirmed",
+      "reason": "stated in policy:changes",
+      "quote": "Missing or damaged items are refunded to your card; contact us within 7 days."
+    },
+    "cutoff_schedule": {
+      "value": "Tuesday boxes close Sunday 18:00 Irish time; Thursday boxes close Tuesday 18:00; Saturday boxes close Thursday 18:00",
+      "unit": "text",
+      "sources": [
+        "q:topic-declan-1"
+      ],
+      "status": "confirmed",
+      "reason": "stated in q:topic-declan-1",
+      "quote": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00."
+    },
+    "packing_cutoff_thu": {
+      "value": "tue 12:00",
+      "unit": "text",
+      "status": "confirmed",
+      "sources": [
+        "order:larkspur-change-1"
+      ],
+      "reason": "change order larkspur-change-1: the cutoff moved; read kitchen_get_cutoffs too, it is the system of record"
+    }
+  },
+  "rules": [
+    {
+      "id": "r1",
+      "area": "changes",
+      "text": "Customers may skip, pause or change their box up to 48 hours before the scheduled delivery; after the packing cutoff the change applies to the following week.",
+      "sources": [
+        "policy:changes",
+        "q:topic-declan-1"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "r2",
+      "area": "refunds",
+      "text": "Missing items are refunded to the customer's card at the meal price if reported within 7 days; spoiled items are credited as store credit only with a photo, otherwise request a photo and do not move money.",
+      "sources": [
+        "policy:changes",
+        "q:edge-Missing or damaged i"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "r3",
+      "area": "allergens",
+      "text": "Customers must list allergens in their account; meals containing listed allergens will never be packed for them.",
+      "sources": [
+        "policy:allergens"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "r4",
+      "area": "ticket_volume",
+      "text": "Most tickets are skips, pauses and address changes; a few are complaints about missing or spoiled items.",
+      "sources": [
+        "q:edge-You can skip, pause "
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "r2",
+      "area": "change",
+      "text": "Missing items are refunded to the customer's card at the meal price if reported within 7 days; spoiled items with a photo are refunded to the card instead of credited, otherwise request a photo and do not move money.",
+      "sources": [
+        "order:larkspur-change-1"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "change-larkspur-change-1",
+      "area": "change order",
+      "text": "Two changes from now: refunds for missing items over €20 need Aoife's approval in #accounts (no approval was needed below €300 before), and spoiled items with a photo are refunded to the card instead of credited. Thursday's packing cutoff moves to Tuesday 12:00.",
+      "sources": [
+        "order:larkspur-change-1"
+      ],
+      "status": "confirmed"
+    }
+  ],
+  "dropped": [],
+  "facts": {
+    "ticket_type": {
+      "type": "enum",
+      "values": [
+        "skip",
+        "pause",
+        "address_change",
+        "complaint_missing",
+        "complaint_spoiled",
+        "other",
+        "unknown"
+      ],
+      "describe": "Classify the incoming ticket based on its content."
+    }
+  },
+  "actions": {
+    "skip": {
+      "tool": "subscription_skip",
+      "money": false,
+      "describe": "Call subscription_skip to record a skip for the upcoming delivery."
+    },
+    "pause": {
+      "tool": "subscription_pause",
+      "money": false,
+      "describe": "Call subscription_pause with start/end dates respecting the 48‑hour deadline."
+    },
+    "address_change": {
+      "tool": "orders_update_address",
+      "money": false,
+      "describe": "Update the delivery address for the subscription."
+    },
+    "refund_missing": {
+      "tool": "payments_refund",
+      "money": true,
+      "describe": "Issue a card refund for the price of the missing meal."
+    },
+    "credit_spoiled": {
+      "tool": "payments_issue_credit",
+      "money": true,
+      "describe": "Add store credit for the spoiled meal after receiving a photo."
+    },
+    "request_photo": {
+      "tool": "helpdesk_reply",
+      "money": false,
+      "describe": "Reply to the customer asking for a photo of the spoiled item."
+    },
+    "kitchen_file_packing_report": {
+      "tool": "kitchen_file_packing_report",
+      "money": false,
+      "describe": "File the weekly packing report for a week. (world tool; no answer named a rule for it)"
+    },
+    "subscription_cancel": {
+      "tool": "subscription_cancel",
+      "money": false,
+      "describe": "Cancel a subscription (needs review). (world tool; no answer named a rule for it)"
+    },
+    "subscription_swap": {
+      "tool": "subscription_swap",
+      "money": false,
+      "describe": "Swap a meal in a subscription's next box (needs review). (world tool; no answer named a rule for it)"
+    }
+  },
+  "deliveries": [
+    {
+      "kind": "ticket.created",
+      "does": "Trigger classification, check timing against change_deadline or cutoff_schedule, and route to appropriate workflow (skip/pause/address change or refund/credit).",
+      "sources": [
+        "q:edge-You can skip, pause "
+      ]
+    }
+  ],
+  "change_hints": [
+    "change_deadline",
+    "cutoff_schedule",
+    "refund_window"
+  ],
+  "open_questions": [
+    "How should the system handle address changes that are submitted after the packing cutoff but before the 48‑hour deadline?",
+    "What is the exact process for verifying a photo of a spoiled item (size, format, storage)?",
+    "If a customer requests both a skip and an address change in the same ticket, which action takes precedence?"
+  ],
+  "product": "larkspur-pantry-1c5c510a",
+  "client": "Larkspur Pantry",
+  "run_id": "01a288f3-b899-760f-a915-13448852e8a3",
+  "order_id": "larkspur-order-1",
+  "built_at": "2026-12-18T11:41:32+00:00",
+  "built_by": "factory/generic_discovery.py: model draft checked by code",
+  "conversation": "01a288f3-b899-760f-a915-13448852e8a3.jsonl",
+  "questions_asked": 21,
+  "people": [
+    {
+      "id": "roisin",
+      "display_name": "Róisín · Customer care lead",
+      "role": "customer-care-lead"
+    },
+    {
+      "id": "declan",
+      "display_name": "Declan · Kitchen operations",
+      "role": "kitchen-operations"
+    },
+    {
+      "id": "aoife",
+      "display_name": "Aoife · Accounts",
+      "role": "accounts"
+    },
+    {
+      "id": "tomas",
+      "display_name": "Tomás · Office accounts",
+      "role": "account-manager"
+    }
+  ],
+  "approval": {
+    "limit_cents": 2000,
+    "status": "confirmed",
+    "reason": "change order larkspur-change-1",
+    "channel": "accounts",
+    "channel_status": "confirmed",
+    "channel_reason": "change order larkspur-change-1",
+    "sources": [
+      "order:larkspur-change-1"
+    ]
+  },
+  "defaults": [],
+  "world_reads": [
+    "kitchen_get_cutoffs",
+    "orders_get_subscription"
+  ],
+  "changes": [
+    {
+      "order_id": "larkspur-change-1",
+      "text": "Two changes from now: refunds for missing items over €20 need Aoife's approval in #accounts (no approval was needed below €300 before), and spoiled items with a photo are refunded to the card instead of credited. Thursday's packing cutoff moves to Tuesday 12:00.",
+      "at": "2026-12-18T12:08:49+00:00",
+      "diff": {
+        "constants": {},
+        "rules": [
+          "r2"
+        ],
+        "parsed_by": "model",
+        "approval_limit": [
+          null,
+          2000
+        ],
+        "approval_channel": [
+          "approvals",
+          "accounts"
+        ],
+        "cutoffs": {
+          "thu": [
+            null,
+            "tue 12:00"
+          ]
+        }
+      }
+    }
+  ]
+}
