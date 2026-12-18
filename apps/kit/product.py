@@ -95,13 +95,35 @@ def ticket_view(raw, ticket_id: str) -> dict:
         cid = cid or str(first(cust, "id", "customer_id", default="") or "")
     elif isinstance(cust, str):
         email, cid = (email or cust, cid) if "@" in cust else (email, cid or cust)
-    order = first(inner, "order_id", "order_number") or first(raw, "order_id")
+    order = first(inner, "order_id", "order_number", "order") or first(raw, "order_id")
+    if isinstance(order, dict):
+        order = first(order, "order_id", "id", default=None)
+    sub = first(inner, "subscription_id", "subscription", default=None)
+    if isinstance(sub, dict):
+        sub = first(sub, "subscription_id", "id", default=None)
     return {"ticket_id": str(first(raw, "ticket_id", default=None)
                              or first(inner, "ticket_id", "id", default=ticket_id)),
             "subject": str(first(inner, "subject", "title", default="") or ""),
             "text": text, "customer_id": cid, "customer_email": email.lower(),
             "order_id": str(order) if order else None,
+            "subscription_id": str(sub) if sub else None,
             "status": first(inner, "status", default=None)}
+
+
+def with_ids(ticket: dict, payload: dict, facts: dict | None) -> tuple[dict, dict]:
+    """(ticket, ids): ids for the policy, best source first: the delivery's payload, then
+    the ticket's own fields, then what the reader found in the text. Larkspur run 1 sent
+    order_id only in the payload; the policy read the ticket's empty field and handed
+    every refund to a person. The ticket handed to the policy carries the same ids."""
+    facts = facts or {}
+    ids: dict = {}
+    for key in ("order_id", "subscription_id", "customer_id", "customer_email"):
+        v = (payload or {}).get(key) or ticket.get(key)
+        if not v and key == "order_id" and facts.get("order_numbers"):
+            v = facts["order_numbers"][0]
+        if v:
+            ids[key] = str(v)
+    return {**ticket, **ids}, ids
 
 
 def as_decision(value) -> Decision:
@@ -407,12 +429,13 @@ class ProductDesk(BaseDesk):
             cfg_name, cfg = self.config_for(ticket_id, virtual_now)
             facts = self.reader.read(ticket_id, ticket["subject"], ticket["text"],
                                      ticket["order_id"], deadline=read_by)
-            order_id = (payload.get("order_id") or ticket["order_id"]
-                        or (facts["order_numbers"][0] if facts["order_numbers"] else None))
+            ticket, ids = with_ids(ticket, payload, facts)
+            order_id = ids.get("order_id")
             variables = {"ticket_id": ticket_id, "order_id": order_id,
-                         "customer_id": ticket["customer_id"] or None,
-                         "customer": ticket["customer_id"] or ticket["customer_email"] or None,
-                         "email": ticket["customer_email"] or None,
+                         "subscription_id": ids.get("subscription_id"),
+                         "customer_id": ids.get("customer_id"),
+                         "customer": ids.get("customer_id") or ids.get("customer_email"),
+                         "email": ids.get("customer_email"),
                          "days": moldlib.lookback_days(self.mold)}
             reads = self._reads("ticket.created")
             world = gather(self.world, variables, reads,

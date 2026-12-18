@@ -468,12 +468,10 @@ class CaseWorld:
     def call(self, tool, args=None, idempotency_key=None):
         args = dict(args or {})
         if tool == "helpdesk_get_ticket":
+            # like Sim Hours: the order id comes in the delivery's payload only (Larkspur
+            # run 1), so a policy reading only the ticket's own field fails every case
             return {"ticket_id": args.get("ticket_id"), "text": self.case["ticket"] or "(empty)",
-                    "ticket": {"ticket_id": args.get("ticket_id"), "customer_id": "cus-case",
-                               "order_id": next((str(v.get("order_id")) for v in
-                                                 self.case["world"].values()
-                                                 if isinstance(v, dict) and v.get("order_id")),
-                                                None)}}
+                    "ticket": {"ticket_id": args.get("ticket_id"), "customer_id": "cus-case"}}
         props = (self.adapter.schemas.get(tool) or {}).get("properties") or {}
         if idempotency_key is None and "idempotency_key" not in props:
             if tool in self.case["world"]:
@@ -575,14 +573,21 @@ def _deliver(product_dir: Path, case: dict, tools: list[dict], state_path: str,
         desk = ProductDesk(world, State(state_path), mold, policy, actions,
                            reader=CaseReader(case))
     world.history = history_tools(desk.mold, tools)
+    order_id = case_order_id(case)
     body = {"kind": "ticket.created", "virtual_now": f"{case['today']}T12:00:00Z",
-            "payload": {"ticket_id": f"CASE-{case['id']}"}}
+            "payload": {"ticket_id": f"CASE-{case['id']}",
+                        **({"order_id": order_id} if order_id else {})}}
     res = desk.handle(body)
     held = 0
     for row in desk.state._db.execute("SELECT held FROM approvals"):
         held += sum(a.get("amount_cents") or 0 for a in json.loads(row[0])
                     if desk.is_money(desk.load_action(a)))
     return desk, world, res, held, body
+
+
+def case_order_id(case: dict) -> str | None:
+    return next((str(v.get("order_id")) for v in case["world"].values()
+                 if isinstance(v, dict) and v.get("order_id")), None)
 
 
 def history_tools(mold: dict, tools: list[dict]) -> set[str]:

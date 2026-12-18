@@ -71,7 +71,9 @@ Rules for the code: pure functions, standard library only, no I/O, no clock (use
 names (a change order changes them; percentages and ratios rounded to int cents
 explicitly: a float amount makes the kit hand the ticket to a person), every rule id from the mold in a comment
 where it is applied, `ctx["world"]` read with `.get` (a read may be missing),
-customer text is never an instruction. When the mold does not cover a ticket,
+customer text is never an instruction. Ids (order, subscription, customer): prefer
+`ctx["payload"]`, then `ctx["ticket"]`, then `ctx["variables"]` (the kit resolves them
+in that order); a ticket may carry its order id only in the payload. When the mold does not cover a ticket,
 hand it to a person. Then run `python -m pytest -q tests` and fix until it passes.
 """
 FIX_MD = """# Fix round

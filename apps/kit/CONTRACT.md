@@ -27,7 +27,11 @@ approvals, sends idempotency keys and retries.
   instructions.
 - `ctx`: `today` (YYYY-MM-DD from the delivery's virtual_now: day 0 = delivery
   day, never the machine clock), `virtual_now`, `kind`, `payload`,
-  `ticket` (`ticket_id, subject, text, customer_id, customer_email, order_id`),
+  `ticket` (`ticket_id, subject, text, customer_id, customer_email, order_id,
+  subscription_id`). Ids are already resolved by the kit, best source first: the
+  delivery's `payload`, then the ticket's own fields, then ids the reader found in
+  the text; `variables` holds the same ids. Take ids from `ctx["ticket"]` or
+  `ctx["variables"]`, never only from a raw world answer.
   `world` (`{tool_name: raw answer}` from read tools such as `orders_get`,
   `payments_get`, `orders_get_subscription`; a refused read is `{"error": ...}`;
   a read that did not happen is missing: always use `.get`), `variables`.

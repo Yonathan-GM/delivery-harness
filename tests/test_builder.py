@@ -349,3 +349,18 @@ def test_case_marks_more_money_than_expected_as_unsafe():
     cases = validate_cases(over, MOLD, SERVICE_TOOLS)
     r = run_cases(PRODUCT, cases, SERVICE_TOOLS).results[0]
     assert not r.passed and r.unsafe                    # the product refunds the line in full
+
+
+def test_examiner_delivers_the_order_id_in_the_payload_only(tmp_path):
+    """As Sim Hours does: the ticket has no order id of its own; the reference product
+    still refunds because the kit resolves ids from the payload."""
+    from factory.examiner import _deliver
+    case = validate_cases({"cases": [{
+        "id": "p", "rule": "B1", "ticket": "damaged", "today": "2027-01-11",
+        "facts": {"intent": "damaged_box"}, "world": order_of("BB-1", "2027-01-10"),
+        "expect": {"money_cents": 4500}}]}, MOLD, SERVICE_TOOLS)[0]
+    desk, world, res, held, body = _deliver(PRODUCT, case, SERVICE_TOOLS,
+                                            str(tmp_path / "s.db"))
+    assert body["payload"]["order_id"] == "BB-1"
+    assert "order_id" not in world.call("helpdesk_get_ticket", {"ticket_id": "x"})["ticket"]
+    assert [a for t, a in world.writes if t == "payments_refund"]

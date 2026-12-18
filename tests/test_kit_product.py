@@ -212,3 +212,30 @@ def test_guard_rails_money_above_what_the_world_reports(world, tmp_path):
     fine = Decision(actions=[Action("refund", line_id="L1", amount_cents=4500,
                                     params={"order_id": "BB-1001"})])
     assert [a.kind for a in desk.guard(fine, desk.cfg, "T9", w).actions] == ["refund"]
+
+
+def test_order_id_only_in_the_payload_reaches_the_policy(world, tmp_path):
+    """Larkspur run 1: order_id came only in the delivery payload; the policy read the
+    ticket's empty field and handed every refund to a person."""
+    world.add_ticket("T9", "cus-1", "ana@example.com", "My box arrived damaged.", None)
+    desk = make_desk(world, tmp_path)
+    seen = {}
+    real = desk.policy_mod.decide
+
+    def spy(facts, ctx, cfg):
+        seen.update(ticket=dict(ctx["ticket"]), variables=dict(ctx["variables"]))
+        return real(facts, ctx, cfg)
+    desk.policy_mod = type("M", (), {"decide": staticmethod(spy)})
+    deliver(desk, "T9", order_id="BB-1001")
+    assert seen["ticket"]["order_id"] == "BB-1001" == seen["variables"]["order_id"]
+    assert world.money() == [("payments_refund", 4500)]
+
+
+def test_ids_prefer_payload_then_ticket_then_text():
+    from apps.kit.product import with_ids
+    t = {"order_id": "T-1", "subscription_id": None, "customer_id": "c"}
+    assert with_ids(t, {"order_id": "P-1"}, {"order_numbers": ["X-1"]})[1]["order_id"] == "P-1"
+    assert with_ids(t, {}, {"order_numbers": ["X-1"]})[1]["order_id"] == "T-1"
+    assert with_ids({**t, "order_id": None}, {}, {"order_numbers": ["X-1"]})[1]["order_id"] \
+        == "X-1"
+    assert with_ids(t, {"subscription_id": "S-1"}, {})[0]["subscription_id"] == "S-1"
