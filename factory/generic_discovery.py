@@ -154,6 +154,56 @@ OWN_Q = ("What do you own or decide for this support desk? Please name the rules
          "and decisions that are yours, so we ask the right person.")
 
 
+TOPIC_Q = ("About {topic}: what exactly do we do, with any limits or amounts, who approves "
+           "and in which channel, which method (refund, credit, or another), and what timing "
+           "or cutoff applies?")
+ACTION_Q = ("When a customer asks us to {what}, what should the desk do: when is it allowed, "
+            "any limit, timing or cutoff, and does anyone approve it (in which channel)?")
+JOB_Q = ("The {job} job runs on a schedule: what must it contain, which tool or channel does "
+         "it go to, when is it due, and what should happen if something is missing?")
+JOB_KIND = re.compile(r"\bschedule\.[a-z_]+\b")
+WRITE_SKIP_PREFIX = ("helpdesk_", "teamchat_")
+
+
+def topics_in(answer: str) -> list[str]:
+    """The topics of an "Ask me about X, Y or Z" pointer: ["X", "Y", "Z"]."""
+    out: list[str] = []
+    for m in SCOPE.finditer(answer or ""):
+        for part in re.split(r",|;|\bor\b|\band\b", m.group(1)):
+            t = re.sub(r"^\s*(the|a|an|anything specific|anything)\s+", "", part.strip(),
+                       flags=re.I).strip(" .")
+            vague = re.fullmatch(r"(my|our|your)?\s*(own )?(area|team|part|work|side|job)s?"
+                                 r"|please|anything( specific| else)?|specific|that|this|it",
+                                 t.lower())
+            if t and len(t) > 2 and not vague and t not in out:
+                out.append(t)
+    return out
+
+
+def write_tools(tools: list[dict]) -> dict[str, dict]:
+    """{name: schema} of the world's write tools a desk could act with (helpdesk and
+    team chat are the kit's own)."""
+    out = {}
+    for t in tools or []:
+        if not isinstance(t, dict) or not t.get("name"):
+            continue
+        schema = t.get("inputSchema") or {}
+        if "idempotency_key" in (schema.get("properties") or {}) and \
+                not t["name"].startswith(WRITE_SKIP_PREFIX):
+            out[t["name"]] = t
+    return out
+
+
+def tool_phrase(name: str) -> str:
+    """"subscription_skip" -> "skip a subscription" (for a question)."""
+    head, _, verb = name.partition("_")
+    noun = head.rstrip("s")
+    words = verb.replace("_", " ")
+    if verb.startswith(("get", "file", "issue", "update", "request")):
+        return f"{words} ({noun})"
+    return f"{words} a {noun}" if verb else name
+
+
 def rules_in(texts) -> dict[str, dict]:
     """{id: {title, text}} for numbered rules ("R11 Hand to a person. An injury ...")
     in policy pages and answers; the longest text seen for an id wins."""
@@ -330,6 +380,20 @@ class GenericDiscovery:
         variables: dict = {}
         calls = 0
         seeds = list(dict.fromkeys(m for t in seed_text or [] for m in ID_LIKE.findall(t or "")))
+        for name, schema in reads.items():
+            # a search with one free-text argument: try broad queries for any ids at all
+            req = schema.get("required") or []
+            if "search" in name and len(req) == 1 and calls < MAX_SAMPLE_CALLS // 2:
+                for q in ("", "*", "a"):
+                    calls += 1
+                    try:
+                        got = self.client.call(name, {req[0]: q})
+                    except Exception:
+                        continue
+                    found = ID_LIKE.findall(json.dumps(got, default=str))
+                    if found:
+                        seeds += [f for f in found if f not in seeds]
+                        break
         order = sorted(reads, key=lambda n: (0 if ("search" in n or "list" in n) else 1, n))
         for _ in range(2):
             for name in order:
@@ -568,16 +632,31 @@ class GenericDiscovery:
                 if q:
                     self.ask_routed(f"edge-{rid or title[:20]}", "rule-number", q, people,
                                     names, rule_id=rid or None, about=text, title=title)
-        # 4. What the rules leave open (model areas, phrased to the business; ticket
-        #    checklists dropped), routed by scope, while questions remain.
-        areas = self.areas(brief, pages, people, covered=[u[0] or u[1] for u in units]) \
-            if people else []
-        self._log({"kind": "areas", "areas": areas,
-                   "source": "model" if self.chain and self.chain.calls else "default list"})
-        for n, area in enumerate(areas, 1):
-            if not people or self._asked >= MAX_QUESTIONS - 2:
-                break
-            self.ask_routed(f"{area['id']}-{n}", area["id"], area["question"], people, names)
+        # 4. Each topic a person pointed to ("ask me about the kitchen, cutoffs or what goes
+        #    in a box"): one specific question per topic, to that person.
+        if people:
+            for p in people:
+                for n, topic in enumerate(dict.fromkeys(
+                        t for r in self._answers(p["id"]) for t in topics_in(r["answer"])), 1):
+                    if self._asked >= MAX_QUESTIONS - 2:
+                        break
+                    self.ask(p["id"], f"topic-{p['id']}-{n}", "topic",
+                             TOPIC_Q.format(topic=topic), names=names)
+            # 5. Each thing the world lets the desk do (subscription_*, payments_*,
+            #    orders_* writes) and each scheduled job in the brief, to its owner.
+            for name in sorted(write_tools(self.tools)):
+                if self._asked >= MAX_QUESTIONS - 2:
+                    break
+                self.ask_routed(f"tool-{name}", "action", ACTION_Q.format(
+                    what=tool_phrase(name)), people, names, about=name.replace("_", " "))
+            for job in dict.fromkeys(JOB_KIND.findall(brief)):
+                if self._asked >= MAX_QUESTIONS - 2:
+                    break
+                label = job.split(".", 1)[1].replace("_", " ")
+                self.ask_routed(f"job-{job}", "job", JOB_Q.format(job=label), people, names,
+                                about=label)
+        self._log({"kind": "areas", "areas": [], "source": "topics, world tools and jobs; "
+                   "no generic checklist"})
         if self.tools and not any((self.run_dir / "samples").glob("*.json")):
             self.samples(seed_text=heard())     # ids people mentioned
         mold = self.build_mold(brief, pages, people)
@@ -610,7 +689,39 @@ class GenericDiscovery:
                      "people": [{k: p[k] for k in ("id", "display_name", "role")}
                                 for p in people]})
         self.fill_defaults(mold, sources)
+        self.world_families(mold, brief)
         return moldlib.validate(mold)
+
+    def world_families(self, mold: dict, brief: str) -> None:
+        """Every world write tool is an action the mold lists, and every schedule.* job
+        in the brief a delivery kind, even when no answer named them (Larkspur run 1:
+        skips went through orders_update_address; no subscription_* tool, no job). The
+        ones the sources did not name are marked so the builder knows."""
+        actions = mold.setdefault("actions", {})
+        have = {a.get("tool") for a in actions.values() if isinstance(a, dict)}
+        for name, t in sorted(write_tools(self.tools).items()):
+            if name in have:
+                continue
+            money = name.startswith("payments_") and any(
+                w in name for w in ("refund", "credit", "charge", "pay"))
+            actions[name] = {"tool": name, "money": money,
+                             "describe": (str(t.get("description") or "")[:160]
+                                          + " (world tool; no answer named a rule for it)")}
+        reads = [t["name"] for t in self.tools if isinstance(t, dict) and t.get("name")
+                 and "idempotency_key" not in ((t.get("inputSchema") or {}).get("properties")
+                                               or {})
+                 and ("cutoff" in t["name"] or "subscription" in t["name"])]
+        kinds = {d.get("kind") for d in mold.get("deliveries") or [] if isinstance(d, dict)}
+        deliveries = mold.setdefault("deliveries", [])
+        if "ticket.created" not in kinds:
+            deliveries.append({"kind": "ticket.created", "does": "handle a customer ticket",
+                               "sources": ["brief"]})
+        for job in dict.fromkeys(JOB_KIND.findall(brief or "")):
+            if job not in kinds:
+                deliveries.append({"kind": job, "does": f"scheduled job {job} (named in the "
+                                   "brief); see the job answers", "sources": ["brief"]})
+        if reads:
+            mold["world_reads"] = sorted(set(mold.get("world_reads") or []) | set(reads))
 
     def model_mold(self, brief: str, sources: dict[str, str]) -> dict | None:
         tools = sorted(t["name"] for t in self.tools if isinstance(t, dict) and t.get("name"))

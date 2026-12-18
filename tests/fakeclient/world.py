@@ -148,6 +148,8 @@ ANSWERS = {
     ],
 }
 DEFLECTION = "Ask me about my own area, please."
+# like real personas, some point to their topics instead of answering a broad question
+POINTERS = {"priya": "Ask me about the kitchen, allergies or the packing report."}
 
 
 class FakeClientWorld:
@@ -378,7 +380,7 @@ class FakeClientWorld:
         for words, answer in ANSWERS.get(persona_id, []):
             if any(w in q for w in words):
                 return {"persona_id": persona_id, "answer": answer}
-        return {"persona_id": persona_id, "answer": DEFLECTION}
+        return {"persona_id": persona_id, "answer": POINTERS.get(persona_id, DEFLECTION)}
 
     def t_practice_reset(self):
         return {"ok": True}

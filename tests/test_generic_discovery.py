@@ -6,7 +6,7 @@ from apps.kit import mold as moldlib
 from apps.kit.reader import ModelChain
 from factory.generic_discovery import MAX_QUESTIONS, GenericDiscovery, numbers_in, route
 from tests.fakeclient.clients import FactoryClient, FakeChain
-from tests.fakeclient.world import PEOPLE, FakeClientWorld
+from tests.fakeclient.world import PEOPLE, SERVICE_TOOLS, FakeClientWorld
 
 
 def discovery(tmp_path, chain, world=None):
@@ -92,7 +92,10 @@ def test_model_draft_is_checked_against_its_sources(tmp_path):
     assert [r["id"] for r in mold["rules"]] == ["B1"]
     assert {x.get("rule") for x in mold["dropped"]} >= {"free cake"}
     assert set(mold["facts"]) == {"intent"}                       # no money fact
-    assert set(mold["actions"]) == {"refund"}                     # only real tools
+    named = {k for k, a in mold["actions"].items() if "world tool" not in a.get("describe", "")}
+    assert named == {"refund"}                                    # only real tools
+    tools = {t["name"] for t in SERVICE_TOOLS}
+    assert {a["tool"] for a in mold["actions"].values()} <= tools
     assert mold["approval"]["limit_cents"] == 6000
     assert chain.calls and any(x["subject"] == "mold" for x in chain.calls)
 
@@ -188,3 +191,26 @@ def test_questions_are_targeted_owner_first_then_rule_by_rule(tmp_path):
     assert any("A1" in q and "day 30 itself" in q for q in edge)
     # no checklist questions about a single ticket
     assert not any(q.lower().startswith(("is the ", "does the ", "was the ")) for _, q in asked)
+
+
+def test_topics_tools_and_jobs_get_specific_questions_no_checklist(tmp_path):
+    """Larkspur run 1: 35 checklist questions got filler. Now: one question per topic a
+    person points to, one per world action, one per scheduled job; every world tool
+    family and the job end up in the mold."""
+    from factory.generic_discovery import topics_in
+    assert topics_in("Ask me about the kitchen, cutoffs or what goes in a box.") == \
+        ["kitchen", "cutoffs", "what goes in a box"]
+    world, d = discovery(tmp_path, None)
+    out = d.run()
+    rows = [r for r in d.log_rows if r.get("kind") == "ask_person"]
+    topic = [r for r in rows if r["area"] == "topic"]
+    assert {r["persona"] for r in topic} == {"priya"} and len(topic) == 3
+    assert any("allerg" in r["question"].lower() and not r["deflected"] for r in topic)
+    tools = {r["question_id"] for r in rows if r["area"] == "action"}
+    assert {"tool-subscription_skip", "tool-payments_refund"} <= tools
+    assert not [r for r in rows if r["area"] not in
+                ("suggested", "ownership", "rule", "rule-number", "topic", "action", "job")]
+    mold = out["mold"]
+    assert {a["tool"] for a in mold["actions"].values()} >= {
+        "subscription_skip", "subscription_pause", "payments_refund"}
+    assert out["asked"] <= MAX_QUESTIONS

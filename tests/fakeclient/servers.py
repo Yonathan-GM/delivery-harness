@@ -132,7 +132,8 @@ def answer(system: str, user: str) -> dict:
                            "the weekly packing report?"}]}
     if "turn a client's interview answers" in system:
         sources = b.get("sources") or {}
-        safety = [k for k in sources if "safety" in k] or ["q:none"]
+        safety = [k for k, v in sources.items() if "allerg" in str(v).lower()
+                  and k.startswith("q:")] or ["q:none"]
         draft = json.loads(json.dumps(MOLD_DRAFT))
         draft["rules"][2]["sources"] = safety[:1]
         return draft
