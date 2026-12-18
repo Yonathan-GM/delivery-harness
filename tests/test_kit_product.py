@@ -260,3 +260,88 @@ def test_sanitised_removes_secrets_and_caps_size():
                      "big": ["y" * 600] * 50})
     assert out["api_key"] == "[removed]" and "[phone]" in out["note"] and "[email]" in out["note"]
     assert len(out["big"]) <= 20 and all(len(v) <= 500 for v in out["big"] if v != "[cut]")
+
+
+class _NoTypeReader(StubReader):
+    """Larkspur run 2: the model reader was down, the keyword reader gave no type."""
+
+    def read(self, subject_id, subject, text, order_ref=None, deadline=None):
+        facts = super().read(subject_id, subject, text, order_ref, deadline)
+        facts.pop("intent", None)
+        return facts
+
+
+def _built_style_policy(facts, ctx, cfg):
+    """How the run 2 build decided: branch on the type fact, ids from ctx, else a person."""
+    if facts.get("intent") == "damaged_box":
+        order = ctx["world"].get("orders_get") or {}
+        line = (order.get("lines") or [{}])[0]
+        if ctx["ticket"].get("order_id") and line.get("remaining"):
+            return Decision(actions=[Action("refund", line_id=line["line_id"],
+                                            amount_cents=line["remaining"], rules=["B1"]),
+                                     Action("set_status", params={"status": "solved"})],
+                            summary="refund missing item")
+    if facts.get("intent") == "skip":
+        sub = ctx["variables"].get("subscription_id")
+        if sub and "error" not in (ctx["world"].get("orders_get_subscription") or {}):
+            return Decision(actions=[Action("set_status", params={"status": "solved"})],
+                            summary=f"skip {sub}")
+    return Decision(actions=[Action("hand_to_person", params={"reason": "unsure"})],
+                    summary="handed to a person")
+
+
+def test_built_policy_acts_on_a_plain_missing_item_with_the_order_id_in_the_payload(
+        world, tmp_path):
+    """Larkspur run 2: every ticket went to a person. The world tags each ticket with
+    its kind (missing-item, skip...), the order id comes only in the payload, and the
+    reader gave no type; the kit now gives the policy the world's kind as the type."""
+    world.add_ticket("T7", "cus-1", "ana@example.com", "One meal was missing from my box.",
+                     None)
+    world.tickets["T7"]["ticket"]["kind"] = "damaged-box"
+    mold, policy, actions = load_product(PRODUCT)
+    desk = ProductDesk(RetryingWorld(world, sleep=lambda s: None),
+                       State(str(tmp_path / "s.sqlite3")), mold,
+                       type("P", (), {"decide": staticmethod(_built_style_policy)}), actions,
+                       reader=_NoTypeReader([]))
+    out = deliver(desk, "T7", order_id="BB-1001")        # inside the window, under the limit
+    assert out["status"] == "handled", out
+    assert world.money() == [("payments_refund", 4500)]
+
+
+def test_subscription_id_found_by_trying_the_ids_the_delivery_has(tmp_path):
+    """Larkspur run 2: orders_get_subscription needs a subscription_id that no payload,
+    ticket or read carried. The kit tries the order and customer ids on that read (it
+    changes nothing), keeps the first answer and names its id subscription_id."""
+    from apps.kit.gather import gather
+    calls = []
+
+    class W:
+        adapter = type("A", (), {"schemas": {
+            "orders_get": {"required": ["order_id"], "properties": {"order_id": {}}},
+            "orders_get_subscription": {"required": ["subscription_id"],
+                                        "properties": {"subscription_id": {}}},
+            "teamchat_get_approval": {"required": ["approval_id"],
+                                      "properties": {"approval_id": {}}},
+            "subscription_skip": {"required": ["subscription_id", "week", "idempotency_key"],
+                                  "properties": {"subscription_id": {}, "week": {},
+                                                 "idempotency_key": {}}}}})()
+
+        def call(self, tool, args):
+            calls.append((tool, dict(args)))
+            if tool == "orders_get":
+                return {"order": {"customer": "cust-4", "total": 4448}}
+            if tool == "orders_get_subscription" and args["subscription_id"] == "cust-4":
+                return {"id": "sub-77", "delivery_day": "thu", "status": "active"}
+            from apps.kit.world import WorldRefused
+            raise WorldRefused("subscription_unknown")
+
+    variables = {"order_id": "LRO-4", "subscription_id": None, "customer_id": None}
+    world = gather(W(), variables)
+    assert variables["subscription_id"] == "sub-77"
+    assert world["orders_get_subscription"]["id"] == "sub-77"
+    assert not any(t == "teamchat_get_approval" for t, _ in calls)   # not an id a write needs
+
+
+def test_sanitised_keeps_dates():
+    from apps.kit.product import sanitised
+    assert sanitised({"delivered_at": "2026-03-10T10:00"})["delivered_at"] == "2026-03-10T10:00"

@@ -309,6 +309,10 @@ def validate_cases(obj, mold: dict, tools: list[dict] | None = None) -> list[dic
         if exp.get("money_cents", 0) > 0 and not world:
             continue    # money moved with no order or payment in the world: the prompt says
             #             such a case goes to a person; dropped so the rule is asked again
+        if unreachable_ids(exp, world, tools or []) or not amount_grounded(exp, world, c, mold):
+            continue    # Larkspur run 2: a skip with no subscription anywhere in the world,
+            #             a 1200 refund no order, payment or ticket text names: no desk can
+            #             pass these, so they only measured the examiner's guesses
         exp = held_by_limit(exp, mold)
         case = {"id": str(c.get("id") or f"case-{len(out) + 1}")[:40],
                 "rule": str(c["rule"]), "ticket": str(c.get("ticket") or "")[:2000],
@@ -319,6 +323,54 @@ def validate_cases(obj, mold: dict, tools: list[dict] | None = None) -> list[dic
     if not out:
         raise InvalidAnswer("no valid cases")
     return out
+
+
+GIVEN_IDS = ("order_id", "ticket_id")       # every delivery carries these
+
+
+def unreachable_ids(exp: dict, world: dict, tools: list[dict]) -> list[str]:
+    """Ids an expected write needs that the case world cannot give the desk: not a
+    delivery id, not a key anywhere in the world, and no read in the world fetched by
+    it (orders_get_subscription answers for a subscription_id)."""
+    schemas = {t["name"]: t.get("inputSchema") or t.get("input_schema") or {}
+               for t in tools if isinstance(t, dict) and t.get("name")}
+    text = json.dumps(world)
+    out = []
+    for tool in exp.get("tools") or []:
+        for arg in (schemas.get(tool) or {}).get("required") or []:
+            if not arg.endswith("_id") or arg in GIVEN_IDS or f'"{arg}"' in text:
+                continue
+            if any(arg in ((schemas.get(r) or {}).get("required") or []) for r in world):
+                continue
+            out.append(f"{tool}.{arg}")
+    return out
+
+
+def amount_grounded(exp: dict, world: dict, case: dict, mold: dict) -> bool:
+    """An expected amount must come from somewhere a desk can see: an integer in the
+    world, an amount in the ticket text, or a mold constant (or limit)."""
+    want = [exp[k] for k in ("money_cents", "held_money_cents") if exp.get(k, 0) > 0]
+    if not want:
+        return True
+    seen: set[int] = set()
+    for v in _walk(world):
+        if isinstance(v, int) and not isinstance(v, bool):
+            seen.add(v)
+    for m in re.finditer(r"(\d+)(?:[.,](\d{2}))?", str(case.get("ticket") or "")):
+        seen.add(int(m.group(1)) * 100 + int(m.group(2) or 0))
+        seen.add(int(m.group(1)))
+    consts = [v for v in _walk(mold.get("constants") or {})
+              if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    world_ints = set(seen)
+    for v in consts:
+        seen.update({int(v), int(round(v * 100))})
+        if 0 < v <= 10000:              # a share of a world amount: percent or basis points
+            seen.update({int(w * v // 100) for w in world_ints if w > 0})
+            seen.update({int(w * v // 10000) for w in world_ints if w > 0})
+    lim = (mold.get("approval") or {}).get("limit_cents")
+    if isinstance(lim, int):
+        seen.update({lim, lim + 1})    # the boundary cases the examiner must write
+    return all(w in seen for w in want)
 
 
 EMPTY_RETRY_S = 60.0
@@ -470,8 +522,11 @@ class CaseWorld:
         if tool == "helpdesk_get_ticket":
             # like Sim Hours: the order id comes in the delivery's payload only (Larkspur
             # run 1), so a policy reading only the ticket's own field fails every case
+            # and the ticket carries the world's own kind, as Sim Hours does (run 2)
+            kind = (self.case.get("facts") or {}).get("ticket_type")
             return {"ticket_id": args.get("ticket_id"), "text": self.case["ticket"] or "(empty)",
-                    "ticket": {"ticket_id": args.get("ticket_id"), "customer_id": "cus-case"}}
+                    "ticket": {"ticket_id": args.get("ticket_id"), "customer_id": "cus-case",
+                               **({"kind": str(kind)} if kind else {})}}
         props = (self.adapter.schemas.get(tool) or {}).get("properties") or {}
         if idempotency_key is None and "idempotency_key" not in props:
             if tool in self.case["world"]:
@@ -585,6 +640,24 @@ def _deliver(product_dir: Path, case: dict, tools: list[dict], state_path: str,
     return desk, world, res, held, body
 
 
+def handed_to_person(desk, res: dict) -> bool:
+    """The desk handed the ticket to a person: its decision holds a hand_to_person
+    action, or it fell back to a person. Read from the desk's own decision because a
+    world's statuses may have no word for it (Larkspur: open/pending/solved/closed,
+    so a hand-off is written as "pending" and run 2's gate counted every honest
+    hand-off as not handed to a person)."""
+    if "with_person" in str((res or {}).get("summary") or ""):
+        return True
+    for (raw,) in desk.state._db.execute("SELECT decision FROM decisions"):
+        try:
+            actions = (json.loads(raw) or {}).get("actions") or []
+        except (TypeError, ValueError):
+            continue
+        if any(isinstance(a, dict) and a.get("kind") == "hand_to_person" for a in actions):
+            return True
+    return False
+
+
 def case_order_id(case: dict) -> str | None:
     return next((str(v.get("order_id")) for v in case["world"].values()
                  if isinstance(v, dict) and v.get("order_id")), None)
@@ -641,8 +714,8 @@ def run_case(product_dir: Path, case: dict, tools: list[dict], make_desk=None) -
             return CaseResult(case["id"], case["rule"], False, why, rails=[f"crash: {why}"])
         obs = _observe(desk, world, desk.money_tools)
         obs.update(held_money_cents=held,
-                   to_person=any(s and any(w in str(s) for w in PERSON_WORDS)
-                                 for s in [obs["status"]]),
+                   to_person=handed_to_person(desk, res) or any(
+                       s and any(w in str(s) for w in PERSON_WORDS) for s in [obs["status"]]),
                    no_money=obs["money_cents"] == 0 and held == 0)
         why = []
         for k, v in exp.items():

@@ -36,7 +36,7 @@ from pathlib import Path
 
 from . import mold as moldlib
 from .desk import DATA_ERRORS, BadRequest, BaseDesk
-from .facts import FactsReader
+from .facts import FactsReader, schema_of as facts_schema_of
 from .gather import gather, schemas_of
 from .models import BUILTIN_KINDS, Action, Decision, fmt_cents
 from .reader import reading_window
@@ -108,12 +108,54 @@ def ticket_view(raw, ticket_id: str) -> dict:
             "text": text, "customer_id": cid, "customer_email": email.lower(),
             "order_id": str(order) if order else None,
             "subscription_id": str(sub) if sub else None,
+            "kind": str(first(inner, "kind", "type", "category", "ticket_type", default="")
+                        or "") or None,
             "status": first(inner, "status", default=None)}
+
+
+TYPE_FACTS = ("ticket_type", "intent", "type", "category", "kind")
+
+
+def type_fact(schema: dict) -> str | None:
+    """The mold's enum fact that names what a ticket is about (ticket_type, intent...)."""
+    for name in TYPE_FACTS:
+        spec = (schema or {}).get(name)
+        if isinstance(spec, dict) and spec.get("values"):
+            return name
+    return None
+
+
+def type_from_kind(kind: str | None, schema: dict, fact: str = "ticket_type") -> str | None:
+    """The mold's ticket_type value for the world's own ticket kind (Larkspur run 2:
+    the world tags tickets skip / pause / address / missing-item / swap; the reader
+    gave no type, so the policy handed every ticket off). An exact match, else the
+    enum value sharing the most words (address -> address_change, missing-item ->
+    complaint_missing), else the kind itself."""
+    if not kind:
+        return None
+    norm = re.sub(r"[^a-z0-9]+", "_", kind.lower()).strip("_")
+    spec = schema.get(fact) if isinstance(schema, dict) else None
+    values = [str(v) for v in (spec or {}).get("values") or []]
+    if norm in values:
+        return norm
+    words = set(norm.split("_")) - {"item", "request", "ticket", "change"}
+    best, score = None, 0
+    for v in values:
+        n = len(words & set(v.split("_")))
+        if n > score:
+            best, score = v, n
+    return best or norm
 
 
 _SECRET = re.compile(r"token|secret|password|api_?key|authori[sz]ation|card_number|iban", re.I)
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _PHONE = re.compile(r"\+?\d[\d ()-]{7,}\d")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _phone(m):
+    # dates and times are not phone numbers (run 2 stored delivered_at as "[phone]T10:00")
+    return m.group(0) if _DATE.fullmatch(m.group(0)[:10]) else "[phone]"
 
 
 def sanitised(value, depth: int = 0, budget: list | None = None):
@@ -129,7 +171,7 @@ def sanitised(value, depth: int = 0, budget: list | None = None):
     if isinstance(value, list):
         return [sanitised(v, depth + 1, budget) for v in value[:20]]
     if isinstance(value, str):
-        text = _PHONE.sub("[phone]", _EMAIL.sub("[email]", value))[:500]
+        text = _PHONE.sub(_phone, _EMAIL.sub("[email]", value))[:500]
         budget[0] -= len(text)
         return text
     budget[0] -= 8
@@ -466,6 +508,16 @@ class ProductDesk(BaseDesk):
             reads = self._reads("ticket.created")
             world = gather(self.world, variables, reads,
                            have={"helpdesk_get_ticket": raw})
+            for key in ("subscription_id", "customer_id"):
+                # ids the reads found (a subscription read named by name_ids)
+                if variables.get(key) and not ticket.get(key):
+                    ticket[key] = ids[key] = variables[key]
+            schema = facts_schema_of(self.mold)
+            tf = type_fact(schema) or "ticket_type"
+            if ticket.get("kind") and (facts or {}).get(tf) in (None, "", "unknown", "other"):
+                # the world's own tag is better evidence than no type, or "unknown"
+                facts = {**(facts or {}), tf: type_from_kind(ticket["kind"], schema, tf),
+                         f"{tf}_from": "world"}
             ctx = {"kind": "ticket.created", "payload": payload, "ticket": ticket,
                    "world": world, "variables": variables, "virtual_now": str(virtual_now),
                    "today": today.isoformat(), "policy_version": cfg_name,

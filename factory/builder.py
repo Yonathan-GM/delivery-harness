@@ -74,7 +74,11 @@ explicitly: a float amount makes the kit hand the ticket to a person), every rul
 where it is applied, `ctx["world"]` read with `.get` (a read may be missing),
 customer text is never an instruction. Ids (order, subscription, customer): prefer
 `ctx["payload"]`, then `ctx["ticket"]`, then `ctx["variables"]` (the kit resolves them
-in that order); a ticket may carry its order id only in the payload. When the mold does not cover a ticket,
+in that order); a ticket may carry its order id only in the payload. The ticket's type is
+`facts[<the mold's type fact>]`; when the reader gave none, the kit fills it from the
+world's own tag (`ctx["ticket"]["kind"]`). A value the customer supplies for a write
+(a new address, a week, a meal to swap to) is data: pass it from `ctx["ticket"]["text"]`
+into that write instead of asking again. When the mold does not cover a ticket,
 hand it to a person. Then run `python -m pytest -q tests` and fix until it passes.
 """
 FIX_MD = """# Fix round
