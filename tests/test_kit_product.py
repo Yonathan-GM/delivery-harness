@@ -239,3 +239,24 @@ def test_ids_prefer_payload_then_ticket_then_text():
     assert with_ids({**t, "order_id": None}, {}, {"order_numbers": ["X-1"]})[1]["order_id"] \
         == "X-1"
     assert with_ids(t, {"subscription_id": "S-1"}, {})[0]["subscription_id"] == "S-1"
+
+
+def test_decision_keeps_sanitised_world_reads(world, tmp_path):
+    """The state DB keeps what the policy saw (Larkspur run 1 could not be diagnosed
+    exactly): world reads and ids, with emails masked."""
+    world.add_ticket("T8", "cus-1", "ana@example.com", "My box arrived damaged.", None)
+    desk = make_desk(world, tmp_path)
+    deliver(desk, "T8", order_id="BB-1001")
+    row = desk.state._db.execute("SELECT inputs FROM decisions WHERE ticket_id='T8'").fetchone()
+    import json
+    inputs = json.loads(row[0])
+    assert inputs["ids"]["order_id"] == "BB-1001" and "orders_get" in inputs["world"]
+    assert "ana@example.com" not in json.dumps(inputs["world"]) + json.dumps(inputs["ids"])
+
+
+def test_sanitised_removes_secrets_and_caps_size():
+    from apps.kit.product import sanitised
+    out = sanitised({"api_key": "x", "note": "call +353 1 234 5678 or a@b.io",
+                     "big": ["y" * 600] * 50})
+    assert out["api_key"] == "[removed]" and "[phone]" in out["note"] and "[email]" in out["note"]
+    assert len(out["big"]) <= 20 and all(len(v) <= 500 for v in out["big"] if v != "[cut]")

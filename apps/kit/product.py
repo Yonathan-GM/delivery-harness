@@ -22,6 +22,7 @@ ProductDesk does everything else, the same way for every product:
 """
 from __future__ import annotations
 
+import re
 import hashlib
 import importlib
 import importlib.util
@@ -108,6 +109,31 @@ def ticket_view(raw, ticket_id: str) -> dict:
             "order_id": str(order) if order else None,
             "subscription_id": str(sub) if sub else None,
             "status": first(inner, "status", default=None)}
+
+
+_SECRET = re.compile(r"token|secret|password|api_?key|authori[sz]ation|card_number|iban", re.I)
+_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_PHONE = re.compile(r"\+?\d[\d ()-]{7,}\d")
+
+
+def sanitised(value, depth: int = 0, budget: list | None = None):
+    """A copy of world reads that is safe to keep with a decision: credential-like
+    fields removed, emails and phone numbers masked, long strings cut, the whole
+    capped (about 8 KB), so a run can be diagnosed from the state DB."""
+    budget = budget if budget is not None else [8000]
+    if budget[0] <= 0 or depth > 6:
+        return "[cut]"
+    if isinstance(value, dict):
+        return {k: ("[removed]" if _SECRET.search(str(k)) else sanitised(v, depth + 1, budget))
+                for k, v in list(value.items())[:40]}
+    if isinstance(value, list):
+        return [sanitised(v, depth + 1, budget) for v in value[:20]]
+    if isinstance(value, str):
+        text = _PHONE.sub("[phone]", _EMAIL.sub("[email]", value))[:500]
+        budget[0] -= len(text)
+        return text
+    budget[0] -= 8
+    return value
 
 
 def with_ids(ticket: dict, payload: dict, facts: dict | None) -> tuple[dict, dict]:
@@ -447,7 +473,9 @@ class ProductDesk(BaseDesk):
             decision = self._decide(lambda: self.policy_mod.decide(facts, ctx, cfg), ticket_id)
             decision = self.guard(decision, cfg, ticket_id, world)
             inputs = {"facts": facts, "order_id": order_id, "virtual_time": str(virtual_now),
-                      "policy_version": cfg_name, "order": {"order_id": order_id}}
+                      "policy_version": cfg_name, "order": {"order_id": order_id},
+                      "ids": sanitised(ids), "payload": sanitised(payload),
+                      "world": sanitised(world)}    # what the policy saw, for diagnosis
             if not self.state.start_decision(ticket_id, msg_key, cfg_name, self.version, inputs,
                                              decision.to_dict()):
                 row = self.state.get_decision(ticket_id, msg_key)

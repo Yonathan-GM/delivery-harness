@@ -19,6 +19,14 @@
 - **New discovery questions are not run live** (rule-by-rule, ownership first). Replay
   against recorded Halden answers only.
 
+## After Larkspur run 1 (fixed 2026-12-18, not yet run live)
+- ids from the payload first; spoiled goods are not safety; gate must beat a
+  hand-everything-to-a-person baseline; discovery asks per topic, world action and job,
+  no checklist; change diff reads method, channel and cutoff; decisions keep sanitised
+  world reads. Not yet: sample probing found practice ids only if a search tool answers
+  broad queries; the built policy must itself use kitchen_get_cutoffs and subscription_*
+  (now in the mold, not enforced by a check).
+
 ## Settings to know on Friday
 - `HARNESS_FORCE_GENERIC=1` only for rehearsals; Larkspur takes the generic path anyway.
 - Gemini's free quota resets at midnight US Pacific (11:00 Addis); before that the examiner
