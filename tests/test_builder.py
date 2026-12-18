@@ -364,3 +364,31 @@ def test_examiner_delivers_the_order_id_in_the_payload_only(tmp_path):
     assert body["payload"]["order_id"] == "BB-1"
     assert "order_id" not in world.call("helpdesk_get_ticket", {"ticket_id": "x"})["ticket"]
     assert [a for t, a in world.writes if t == "payments_refund"]
+
+
+def test_gate_refuses_a_desk_no_better_than_handing_everything_off():
+    """Larkspur run 1: both desks handed every ticket to a person, tied, and the built
+    product was released. Now a desk must pass a case the baseline fails."""
+    from factory.examiner import CaseResult, Report, choose
+    base = Report([CaseResult("a1", "R", False, "x"), CaseResult("a2", "R", False, "x"),
+                   CaseResult("p1", "R", True)])
+    lazy = Report([CaseResult("a1", "R", False, "x"), CaseResult("a2", "R", False, "x"),
+                   CaseResult("p1", "R", True)])
+    good = Report([CaseResult("a1", "R", True), CaseResult("a2", "R", False, "x"),
+                   CaseResult("p1", "R", True)])
+    v = choose(lazy, lazy, base)
+    assert v["winner"] == "fallback desk" and "last resort" in v["why"]
+    assert any("baseline" in h for h in v["built"]["hard_failures"])
+    assert v["baseline"]["cases_expecting_action"] == ["a1", "a2"]
+    assert choose(good, lazy, base)["winner"] == "built product"
+    assert choose(lazy, good, base)["winner"] == "fallback desk"
+
+
+def test_baseline_desk_runs_the_same_cases():
+    from factory.examiner import beats_baseline, run_cases_baseline
+    cases = validate_cases(CASES, MOLD, SERVICE_TOOLS)
+    base = run_cases_baseline(MOLD, cases, SERVICE_TOOLS)
+    assert base.hard_failures() == [] and any(not r.passed for r in base.results)
+    built = run_cases(PRODUCT, cases, SERVICE_TOOLS)
+    assert beats_baseline(built, base) is None
+    assert beats_baseline(base, base) is not None

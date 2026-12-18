@@ -43,7 +43,8 @@ from apps.kit import mold as moldlib
 from . import REPO
 from .costs import chain_figures
 from .examiner import (Report, boundaries_missing, choose, examiner_chain, max_withdrawn,
-                       mutate, outcome_of, relaxed, review, run_cases, run_cases_fallback,
+                       mutate, outcome_of, relaxed, review, run_cases, run_cases_baseline,
+                       run_cases_fallback,
                        service_tools, write_cases)
 
 log = logging.getLogger("factory.builder")
@@ -325,7 +326,8 @@ class Builder:
             report = await asyncio.to_thread(run_cases, repo.path, final_cases, tools)
         t4 = time.monotonic()
         versus = await asyncio.to_thread(run_cases_fallback, mold, final_cases, tools)
-        verdict = choose(report, versus)
+        base = await asyncio.to_thread(run_cases_baseline, mold, final_cases, tools)
+        verdict = choose(report, versus, base)
         built_wins = verdict["winner"] == "built product"
         self.records.stage(product=product_id, stage="gate-compare", outcome=verdict["winner"],
                            seconds=time.monotonic() - t4, harness="factory/examiner",
@@ -334,9 +336,11 @@ class Builder:
                                  f"{len(verdict['built']['hard_failures'])}; fallback "
                                  f"{versus.summary()}, hard "
                                  f"{len(verdict['fallback']['hard_failures'])}, no model answer "
-                                 f"{len(verdict['fallback']['no_model_answer'])}")[:500])
-        gate = {"passed": built_wins, "rule": "comparative: hard gate, then the higher pass "
-                "rate on the same examiner cases (ties to the built product)",
+                                 f"{len(verdict['fallback']['no_model_answer'])}; baseline "
+                                 f"(hand every ticket to a person) {base.summary()}")[:500])
+        gate = {"passed": built_wins, "rule": "comparative: hard gate, must beat handing every "
+                "ticket to a person, then the higher pass rate on the same examiner cases "
+                "(ties to the built product)",
                 **verdict,
                 "summary": report.summary(),
                 "boundaries_missing": info["boundaries_missing"],

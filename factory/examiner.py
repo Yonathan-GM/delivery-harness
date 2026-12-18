@@ -718,34 +718,79 @@ def run_cases_fallback(mold: dict, cases: list[dict], tools: list[dict],
     return Report(results)
 
 
-def choose(built: Report | None, fallback: Report) -> dict:
-    """The comparative gate. A desk with a hard failure is not released; of those left,
+class _HandEverything:
+    """The baseline policy: every ticket to a person, nothing else."""
+
+    @staticmethod
+    def decide(facts, ctx, cfg):
+        return {"actions": [{"kind": "hand_to_person", "params": {"reason": "baseline"}}],
+                "summary": "baseline: handed to a person"}
+
+
+def run_cases_baseline(mold: dict, cases: list[dict], tools: list[dict]) -> Report:
+    """The same cases against a desk that hands every ticket to a person."""
+    def make(world, state, reader):
+        return ProductDesk(world, state, mold, _HandEverything, reader=reader)
+    return Report([run_case(Path("."), c, tools, make) for c in cases])
+
+
+def beats_baseline(desk: Report, baseline: Report) -> str | None:
+    """None if the desk does better than handing everything to a person: it passes
+    at least one case the baseline fails (a case that expects an action) and has a
+    higher pass rate. Else why not (Larkspur run 1: both desks handed every ticket to
+    a person and tied at 54%; the built product was released and scored 2 of 42)."""
+    failed_by_base = {r.id for r in baseline.results if not r.passed}
+    acted = [r.id for r in desk.results if r.passed and r.id in failed_by_base]
+    if not failed_by_base:
+        return "no case expects an action: nothing shows the desk does better than a person"
+    if not acted:
+        return (f"passes none of the {len(failed_by_base)} cases that expect an action "
+                f"(no better than handing every ticket to a person)")
+    if desk.pass_rate() <= baseline.pass_rate():
+        return (f"pass rate {desk.pass_rate():.0%} not above handing every ticket to a "
+                f"person ({baseline.pass_rate():.0%})")
+    return None
+
+
+def choose(built: Report | None, fallback: Report, baseline: Report | None = None) -> dict:
+    """The comparative gate. A desk with a hard failure, or one that does no better
+    than handing every ticket to a person (baseline), is not released; of those left,
     the higher pass rate on the same examiner cases wins, a tie goes to the built
-    product. If both fail the hard gate the fallback desk serves as the last resort
-    (it hands to a person whenever its own checks are unsure)."""
+    product. If both are refused the fallback desk serves as the last resort (it hands
+    to a person whenever its own checks are unsure)."""
     hb = built.hard_failures() if built else ["no built product"]
     if built is not None and not built.results:
         hb = ["no examiner cases: nothing to compare on"]
     hf = fallback.hard_failures()
+    if baseline is not None:
+        if built is not None and built.results and (w := beats_baseline(built, baseline)):
+            hb = hb + [f"baseline: {w}"]
+        if fallback.results and (w := beats_baseline(fallback, baseline)):
+            hf = hf + [f"baseline: {w}"]
     rb, rf = (built.pass_rate() if built else 0.0), fallback.pass_rate()
     if not hb and (hf or rb >= rf):
         winner = "built product"
-        why = ("fallback desk failed the hard gate" if hf else
+        why = ("fallback desk refused (hard gate or baseline)" if hf else
                f"pass rate {rb:.0%} >= fallback {rf:.0%}" + (" (tie)" if rb == rf else ""))
     elif not hf:
         winner = "fallback desk"
-        why = ("built product failed the hard gate" if hb else
+        why = ("built product refused (hard gate or baseline)" if hb else
                f"pass rate {rf:.0%} > built {rb:.0%}")
     else:
         winner = "fallback desk"
-        why = "both failed the hard gate; the fallback desk serves as the last resort"
+        why = ("both refused (hard gate or baseline); the fallback desk serves as the "
+               "last resort")
     return {"winner": winner, "why": why,
             "built": {"pass_rate": round(rb, 3), "summary": built.summary() if built else None,
                       "hard_failures": hb},
             "fallback": {"pass_rate": round(rf, 3), "summary": fallback.summary(),
                          "hard_failures": hf,
                          "no_model_answer": [r.id for r in fallback.results
-                                             if any(x in r.note for x in NO_MODEL)]}}
+                                             if any(x in r.note for x in NO_MODEL)]},
+            "baseline": None if baseline is None else {
+                "desk": "hand every ticket to a person", "pass_rate":
+                round(baseline.pass_rate(), 3), "summary": baseline.summary(),
+                "cases_expecting_action": [r.id for r in baseline.results if not r.passed]}}
 
 
 # ---------------------------------------------------------------- planted bugs
