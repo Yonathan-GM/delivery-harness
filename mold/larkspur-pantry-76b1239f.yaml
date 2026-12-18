@@ -1,0 +1,297 @@
+{
+  "constants": {
+    "change_window_days": {
+      "value": 2,
+      "unit": "days",
+      "sources": [
+        "policy:changes"
+      ],
+      "status": "unverified",
+      "reason": "2 does not appear in policy:changes; check before relying on it",
+      "quote": "You can skip, pause or change your box up to 48 hours before your delivery day."
+    },
+    "refund_window_days": {
+      "value": 7,
+      "unit": "days",
+      "sources": [
+        "policy:changes"
+      ],
+      "status": "confirmed",
+      "reason": "stated in policy:changes",
+      "quote": "Missing or damaged items are refunded to your card; contact us within 7 days."
+    },
+    "refund_method_missing": {
+      "value": "card",
+      "unit": "text",
+      "sources": [
+        "q:edge-Missing or damaged i"
+      ],
+      "status": "confirmed",
+      "reason": "stated in q:edge-Missing or damaged i",
+      "quote": "Missing items are refunded to the card at the meal's price."
+    },
+    "refund_method_spoiled": {
+      "value": "store_credit",
+      "unit": "text",
+      "sources": [
+        "q:edge-Missing or damaged i"
+      ],
+      "status": "confirmed",
+      "reason": "stated in q:edge-Missing or damaged i",
+      "quote": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money."
+    }
+  },
+  "rules": [
+    {
+      "id": "skip_pause_change",
+      "area": "ticket handling",
+      "text": "Customers may skip, pause or change their box up to 48 hours (2 days) before the delivery day.",
+      "sources": [
+        "policy:changes"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "missing_refund",
+      "area": "refunds",
+      "text": "Missing items are refunded to the customer's card at the meal price if the request is made within 7 days of delivery.",
+      "sources": [
+        "policy:changes",
+        "q:edge-Missing or damaged i"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "spoiled_credit",
+      "area": "refunds",
+      "text": "Spoiled items are credited to the customer's store account only if a photo is provided; otherwise request a photo and do not issue money.",
+      "sources": [
+        "q:edge-Missing or damaged i"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "allergen_swap",
+      "area": "swaps",
+      "text": "Never swap a meal into one that contains an allergen listed in the customer's subscription; refuse and inform the customer if the only possible swap contains an allergen.",
+      "sources": [
+        "q:mealswapinventory-15"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "ticket_merge",
+      "area": "duplicate handling",
+      "text": "If a customer files a second ticket about the same box, merge the second ticket into the first and act once.",
+      "sources": [
+        "q:duplicate-ticket-prevention-5"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "reply_signature",
+      "area": "communication",
+      "text": "All replies must be signed 'The Larkspur Pantry team' and kept short and warm.",
+      "sources": [
+        "q:ticket-replies-7"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "kitchen_cutoff",
+      "area": "operations",
+      "text": "Kitchen operations set packing cutoffs; swaps and allergen checks must respect these cutoffs.",
+      "sources": [
+        "q:approval-rejection-1"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "missing_approval",
+      "area": "change",
+      "text": "Missing items over €20 require Aoife's approval in #accounts; items €20 or less do not require approval.",
+      "sources": [
+        "order:larkspur-change-1"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "spoiled_credit",
+      "area": "change",
+      "text": "Spoiled items with a photo are refunded to the customer's card; without a photo, request a photo and do not issue money.",
+      "sources": [
+        "order:larkspur-change-1"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "kitchen_cutoff",
+      "area": "change",
+      "text": "Packing cutoff moves to Tuesday 12:00; kitchen operations set packing cutoffs, swaps and allergen checks must respect this schedule.",
+      "sources": [
+        "order:larkspur-change-1"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "change-larkspur-change-1",
+      "area": "change order",
+      "text": "Two changes from now: refunds for missing items over €20 need Aoife's approval in #accounts (no approval was needed below €300 before), and spoiled items with a photo are refunded to the card instead of credited. Thursday's packing cutoff moves to Tuesday 12:00.",
+      "sources": [
+        "order:larkspur-change-1"
+      ],
+      "status": "confirmed"
+    }
+  ],
+  "dropped": [],
+  "facts": {
+    "ticket_type": {
+      "type": "enum",
+      "values": [
+        "skip",
+        "pause",
+        "address_change",
+        "complaint",
+        "missing_item",
+        "spoiled_item",
+        "meal_swap",
+        "unknown"
+      ],
+      "describe": "Category of the incoming ticket based on customer request"
+    },
+    "has_photo": {
+      "type": "bool",
+      "describe": "Whether the customer provided a photo for a spoiled item claim"
+    },
+    "allergen_listed": {
+      "type": "bool",
+      "describe": "Whether the subscription declares the allergen in question"
+    },
+    "office_customer": {
+      "type": "bool",
+      "describe": "Whether the ticket originates from an office customer (≈20 per week)"
+    },
+    "address_change_requested": {
+      "type": "bool",
+      "describe": "Whether the ticket includes a request to change the delivery address"
+    }
+  },
+  "actions": {
+    "classify_ticket": {
+      "tool": "helpdesk_get_ticket",
+      "money": false,
+      "describe": "Read ticket content and set ticket_type and related flags"
+    },
+    "merge_ticket": {
+      "tool": "helpdesk_merge",
+      "money": false,
+      "describe": "Combine duplicate tickets about the same box"
+    },
+    "reply_customer": {
+      "tool": "helpdesk_reply",
+      "money": false,
+      "describe": "Send a short, warm reply signed 'The Larkspur Pantry team'"
+    },
+    "update_subscription": {
+      "tool": "orders_update_address",
+      "money": false,
+      "describe": "Apply address changes, skips, pauses, or swaps to the subscription"
+    },
+    "issue_refund": {
+      "tool": "payments_refund",
+      "money": true,
+      "describe": "Refund missing items to the customer's card"
+    },
+    "issue_store_credit": {
+      "tool": "payments_issue_credit",
+      "money": true,
+      "describe": "Credit spoiled items to the customer's store account"
+    },
+    "request_approval": {
+      "tool": "teamchat_request_approval",
+      "money": false,
+      "describe": "Ask kitchen team for approval on swaps that may affect packing cutoffs"
+    }
+  },
+  "deliveries": [
+    {
+      "kind": "ticket.created",
+      "does": "Trigger the end‑to‑end workflow: classify ticket, apply rules, possibly merge, update subscription, issue refunds/credits, and reply to the customer.",
+      "sources": [
+        "q:edge-You can skip, pause ",
+        "q:edge-Missing or damaged i"
+      ]
+    }
+  ],
+  "change_hints": [
+    "change_window_days",
+    "refund_window_days"
+  ],
+  "open_questions": [
+    "How is the exact cutoff time for skips/pauses enforced (exact hour vs day)?",
+    "What is the process for obtaining a photo from the customer for spoiled items?",
+    "Are there any monetary limits on refunds or credits that trigger additional approvals?"
+  ],
+  "product": "larkspur-pantry-76b1239f",
+  "client": "Larkspur Pantry",
+  "run_id": "01a2884a-8d00-75a9-bff6-bc4ebf2bcff5",
+  "order_id": "larkspur-order-1",
+  "built_at": "2026-12-18T08:37:14+00:00",
+  "built_by": "factory/generic_discovery.py: model draft checked by code",
+  "conversation": "01a2884a-8d00-75a9-bff6-bc4ebf2bcff5.jsonl",
+  "questions_asked": 46,
+  "people": [
+    {
+      "id": "roisin",
+      "display_name": "Róisín · Customer care lead",
+      "role": "customer-care-lead"
+    },
+    {
+      "id": "declan",
+      "display_name": "Declan · Kitchen operations",
+      "role": "kitchen-operations"
+    },
+    {
+      "id": "aoife",
+      "display_name": "Aoife · Accounts",
+      "role": "accounts"
+    },
+    {
+      "id": "tomas",
+      "display_name": "Tomás · Office accounts",
+      "role": "account-manager"
+    }
+  ],
+  "approval": {
+    "limit_cents": 2000,
+    "status": "confirmed",
+    "reason": "change order larkspur-change-1",
+    "channel": "approvals",
+    "channel_status": "default",
+    "channel_reason": "no channel named; the guide's generic approvals channel",
+    "sources": [
+      "order:larkspur-change-1"
+    ]
+  },
+  "defaults": [],
+  "changes": [
+    {
+      "order_id": "larkspur-change-1",
+      "text": "Two changes from now: refunds for missing items over €20 need Aoife's approval in #accounts (no approval was needed below €300 before), and spoiled items with a photo are refunded to the card instead of credited. Thursday's packing cutoff moves to Tuesday 12:00.",
+      "at": "2026-12-18T08:59:10+00:00",
+      "diff": {
+        "constants": {},
+        "rules": [
+          "missing_approval",
+          "spoiled_credit",
+          "kitchen_cutoff"
+        ],
+        "parsed_by": "model",
+        "approval_limit": [
+          null,
+          2000
+        ]
+      }
+    }
+  ]
+}

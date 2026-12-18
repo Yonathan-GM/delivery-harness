@@ -249,3 +249,13 @@ and the kit guard let the money move; fixed in ce5114f (apps/kit/product.py guar
 | 3 | condition negated | product/policy.py:27 | CAUGHT: b1-day1, b1-day2, b1-day3 |
 
 Result: 3/3 caught.
+
+## 2026-12-18 - built product larkspur-pantry-76b1239f (run 01a2884a-8d00-75a9-bff6-bc4ebf2bcff5)
+
+Planted by factory/examiner.py in a copy of the built `product/policy.py`, checked with the examiner's cases.
+
+| # | Bug planted | Where | Caught by |
+|---|---|---|---|
+| 1 | first comparison the cases run, flipped (<= <-> <, == <-> !=) | product/policy.py:105 | MISSED |
+| 2 | first cfg[...] value the cases run, shifted by +1 | product/policy.py:150 | MISSED |
+| 3 | first if-condition the cases run, negated | product/policy.py:49 | change_window_outside |
