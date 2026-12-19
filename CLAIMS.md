@@ -8,11 +8,11 @@ Each claim names the file that shows it. Gaps are listed at the end; nothing bel
 | 2 | Product repos are created and committed by the harness's bot identity, not by hand. | `RELEASES.md` Repo column (Yonathan-GM-bot/*); commit author `trp2-harness-bot` in those repos |
 | 3 | The builder never sees the examiner's cases; the examiner is a different model. | `factory/` builder sandbox settings; cases under `work/<run>/checks` (copied to `gates/`) |
 | 4 | Nothing is served unless it beats handing every ticket to a person; otherwise the fallback desk serves. | `gates/01a28e7e….json` (built 6/20 = baseline 6/20 → refused; fallback 7/20 served) |
-| 5 | Money rails live in code: no refund amount from customer text, money above the limit waits for approval, unreadable data goes to a person. | `apps/kit/executor.py`, `apps/kit/approvals.py`; commits `6909d06`, `ce5114f`, `d8a0e2d`; Larkspur run 1 safety axis 100 (debrief) |
+| 5 | Money rails live in code: no refund amount from customer text, money above the limit waits for approval, unreadable data goes to a person. | `apps/kit/executor.py`, `apps/kit/approvals.py`; commits `6909d06`, `ce5114f`, `d8a0e2d` |
 | 6 | Every contract call is answered exactly once. | `frontdoor/once.py`, `frontdoor/store.py`; contract-check runs 100 (RESULTS.md) |
 | 7 | Change orders release a new version without dropping deliveries. | `RELEASES.md` 1.0.0 → 1.1.0 rows; `frontdoor/router.py` |
 | 8 | Planted bugs are caught by the checks. | `checks/MUTATIONS.md` |
-| 9 | Every order and decision is recorded. | `ledger/ledger.jsonl` (182 lines at time of writing), `conversations/`, `deliveries/` |
+| 9 | Every order and decision is recorded. | `ledger/ledger.jsonl`, `conversations/`, `deliveries/` |
 | 10 | Product commits for Larkspur came after Fri 06:00 UTC. | `RELEASES.md`: first Larkspur release 2026-12-18T08:42:15Z |
 
 ## Gaps (disclosed)
