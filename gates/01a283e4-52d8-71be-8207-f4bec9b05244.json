@@ -1,0 +1,17 @@
+{
+  "passed": false,
+  "why": "rules without a check: []; boundaries without a check: ['late_return_start_day:outside', 'late_return_end_day:inside', 'late_return_end_day:outside', 'shipping_label_fee_cents:inside', 'shipping_label_fee_cents:outside']",
+  "at": "2026-12-17T12:08:35+00:00",
+  "checks_path": "work/01a283e4-52d8-71be-8207-f4bec9b05244/checks/cases.json",
+  "checks_sha256_written": "834827649cce9e60e83d10139f1afc9efbddf968a38e00c6915dc09ad08c574d",
+  "checks_sha256_after_gate": "834827649cce9e60e83d10139f1afc9efbddf968a38e00c6915dc09ad08c574d",
+  "checks_inside_builder_cwd": false,
+  "builder_transcripts_mentioning_checks": [],
+  "kept_out_by": [
+    "cases held in memory until the builder exited",
+    "checks dir outside the builder's working copy",
+    "builder settings deny Read on the checks dir and harness",
+    "builder Bash limited to python -m pytest",
+    "no user settings, hooks, CLAUDE.md or MCP servers"
+  ]
+}

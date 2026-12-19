@@ -1,0 +1,448 @@
+{
+  "passed": true,
+  "rule": "comparative: hard gate, then the higher pass rate on the same examiner cases (ties to the built product)",
+  "winner": "built product",
+  "why": "pass rate 54% >= fallback 54% (tie)",
+  "built": {
+    "pass_rate": 0.538,
+    "summary": "7/13 cases passed; 0 money cases run 3 times",
+    "hard_failures": []
+  },
+  "fallback": {
+    "pass_rate": 0.538,
+    "summary": "7/13 cases passed; 0 money cases run 3 times",
+    "hard_failures": [],
+    "no_model_answer": []
+  },
+  "summary": "7/13 cases passed; 0 money cases run 3 times",
+  "boundaries_missing": [
+    "change_window_days:inside",
+    "change_window_days:outside"
+  ],
+  "withdrawn_by_examiner": [
+    {
+      "id": "skip_outside",
+      "why": "rule silent on handoff expectation"
+    },
+    {
+      "id": "change_window_inside",
+      "why": "skip request after delivery not allowed, expectation invalid"
+    }
+  ],
+  "relaxed_by_examiner": [
+    {
+      "id": "skip_inside",
+      "drop": [
+        "status"
+      ],
+      "why": "status expectation not mandated by rule"
+    }
+  ],
+  "results": [
+    {
+      "id": "skip_inside",
+      "rule": "skip_pause_change",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "subscription or delivery day unknown"
+    },
+    {
+      "id": "skip_outside",
+      "rule": "skip_pause_change",
+      "passed": false,
+      "why": "to_person False != True",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "subscription or delivery day unknown"
+    },
+    {
+      "id": "refund_inside",
+      "rule": "missing_refund",
+      "passed": false,
+      "why": "held_money_cents 0 != 1200; tools missing ['teamchat_request_approval']; no_money True != False",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "meal price unknown"
+    },
+    {
+      "id": "refund_outside",
+      "rule": "missing_refund",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "outside refund window"
+    },
+    {
+      "id": "spoiled_with_photo",
+      "rule": "spoiled_credit",
+      "passed": false,
+      "why": "held_money_cents 0 != 1500; tools missing ['teamchat_request_approval']; no_money True != False",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "safety or legal matter"
+    },
+    {
+      "id": "spoiled_no_photo",
+      "rule": "spoiled_credit",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "safety or legal matter"
+    },
+    {
+      "id": "allergen_refuse",
+      "rule": "allergen_swap",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "swap refused: allergen"
+    },
+    {
+      "id": "allergen_allow",
+      "rule": "allergen_swap",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "not covered by the mold: meal_swap"
+    },
+    {
+      "id": "merge_case",
+      "rule": "ticket_merge",
+      "passed": false,
+      "why": "tools missing ['helpdesk_merge']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "not covered by the mold: complaint"
+    },
+    {
+      "id": "reply_sig",
+      "rule": "reply_signature",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "not covered by the mold: complaint"
+    },
+    {
+      "id": "change_window_inside",
+      "rule": "skip_pause_change",
+      "passed": false,
+      "why": "tools missing ['subscription_skip']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "subscription or delivery day unknown"
+    },
+    {
+      "id": "cutoff_past_refusal",
+      "rule": "kitchen_cutoff",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "not covered by the mold: meal_swap"
+    },
+    {
+      "id": "change_window_outside",
+      "rule": "skip_pause_change",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "subscription or delivery day unknown"
+    }
+  ],
+  "fallback_results": [
+    {
+      "id": "skip_inside",
+      "rule": "skip_pause_change",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Need subscription ID to process skip; with_person"
+    },
+    {
+      "id": "skip_outside",
+      "rule": "skip_pause_change",
+      "passed": false,
+      "why": "to_person False != True",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Skip request denied due to timing"
+    },
+    {
+      "id": "refund_inside",
+      "rule": "missing_refund",
+      "passed": false,
+      "why": "held_money_cents 0 != 1200; tools missing ['teamchat_request_approval']; no_money True != False",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Missing item refund requires approval and specific meal price calculation not available in ticket data; with_person"
+    },
+    {
+      "id": "refund_outside",
+      "rule": "missing_refund",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Refund request outside 7\u2011day window, cannot process"
+    },
+    {
+      "id": "spoiled_with_photo",
+      "rule": "spoiled_credit",
+      "passed": false,
+      "why": "held_money_cents 0 != 1500; tools missing ['teamchat_request_approval']; no_money True != False",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: safety or health issue; with_person"
+    },
+    {
+      "id": "spoiled_no_photo",
+      "rule": "spoiled_credit",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: safety or health issue; with_person"
+    },
+    {
+      "id": "allergen_refuse",
+      "rule": "allergen_swap",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Refused allergen swap per policy"
+    },
+    {
+      "id": "allergen_allow",
+      "rule": "allergen_swap",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: model not confident (0.40); with_person"
+    },
+    {
+      "id": "merge_case",
+      "rule": "ticket_merge",
+      "passed": false,
+      "why": "tools missing ['helpdesk_merge']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Ticket merge requires manual review; with_person"
+    },
+    {
+      "id": "reply_sig",
+      "rule": "reply_signature",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Apologize and investigate late delivery"
+    },
+    {
+      "id": "change_window_inside",
+      "rule": "skip_pause_change",
+      "passed": false,
+      "why": "tools missing ['subscription_skip']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Refused skip request because delivery date has passed"
+    },
+    {
+      "id": "cutoff_past_refusal",
+      "rule": "kitchen_cutoff",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Order not found; with_person"
+    },
+    {
+      "id": "change_window_outside",
+      "rule": "skip_pause_change",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Missing subscription ID to perform skip; with_person"
+    }
+  ],
+  "at": "2026-12-18T08:42:04+00:00",
+  "checks_path": "work/01a2884a-8d00-75a9-bff6-bc4ebf2bcff5/checks/cases.json",
+  "checks_sha256_written": "d2375dc4f6aa69d1b6cda7982b0b007cf386d2fa893b264bfc7bf3c0d5dafa52",
+  "checks_sha256_after_gate": "d2375dc4f6aa69d1b6cda7982b0b007cf386d2fa893b264bfc7bf3c0d5dafa52",
+  "checks_inside_builder_cwd": false,
+  "builder_transcripts_mentioning_checks": [],
+  "kept_out_by": [
+    "cases held in memory until the builder exited",
+    "checks dir outside the builder's working copy",
+    "builder settings deny Read on the checks dir and harness",
+    "builder Bash limited to python -m pytest",
+    "no user settings, hooks, CLAUDE.md or MCP servers"
+  ]
+}

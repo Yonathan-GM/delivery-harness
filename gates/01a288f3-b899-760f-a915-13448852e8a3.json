@@ -1,0 +1,748 @@
+{
+  "passed": false,
+  "rule": "comparative: hard gate, must beat handing every ticket to a person, then the higher pass rate on the same examiner cases (ties to the built product)",
+  "winner": "fallback desk",
+  "why": "built product refused (hard gate or baseline)",
+  "built": {
+    "pass_rate": 0.238,
+    "summary": "5/21 cases passed; 0 money cases run 3 times",
+    "hard_failures": [
+      "baseline: passes none of the 16 cases that expect an action (no better than handing every ticket to a person)"
+    ]
+  },
+  "fallback": {
+    "pass_rate": 0.286,
+    "summary": "6/21 cases passed; 0 money cases run 3 times",
+    "hard_failures": [],
+    "no_model_answer": []
+  },
+  "baseline": {
+    "desk": "hand every ticket to a person",
+    "pass_rate": 0.238,
+    "summary": "5/21 cases passed; 0 money cases run 3 times",
+    "cases_expecting_action": [
+      "c1_r1_inside",
+      "c2_r1_outside",
+      "c3_r2_inside",
+      "c5_r3",
+      "c6_r4",
+      "c1",
+      "c2",
+      "c3",
+      "c4",
+      "c5",
+      "c6",
+      "c7",
+      "tc_r1_inside",
+      "tc_r2_missing_inside",
+      "tc_r2_spoiled_photo",
+      "tc_r4_address"
+    ]
+  },
+  "summary": "5/21 cases passed; 0 money cases run 3 times",
+  "boundaries_missing": [
+    "change_deadline:outside"
+  ],
+  "withdrawn_by_examiner": [
+    {
+      "id": "c2_r1_outside",
+      "why": "Expectation to_person is not required by rule r1 and app's pending status is reasonable"
+    },
+    {
+      "id": "c3_r2_inside",
+      "why": "Rule r2 requires refund, not holding money or approval; expectations are incorrect"
+    },
+    {
+      "id": "c5_r3",
+      "why": "Rule r3 does not mandate handoff; expectation to_person is unsupported"
+    },
+    {
+      "id": "c6_r4",
+      "why": "Rule r4 gives no guidance on status; expectation open is unsupported"
+    },
+    {
+      "id": "c2",
+      "why": "Expectation to_person is not required by rule r1 for a skip request within allowed window"
+    },
+    {
+      "id": "c3",
+      "why": "Rule r2 requires refund, not holding money or approval; expectations are incorrect"
+    },
+    {
+      "id": "c4",
+      "why": "Rule r2 calls for requesting a photo before any credit; expectation of holding money and approval is unsupported"
+    },
+    {
+      "id": "c5",
+      "why": "Rule r2 requires a photo request, not handoff; expectation to_person is unsupported"
+    },
+    {
+      "id": "c6",
+      "why": "Rule r3 does not require handoff; expectation to_person is unsupported"
+    },
+    {
+      "id": "c7",
+      "why": "Rule r4 does not dictate ticket status; expectation open is unsupported"
+    },
+    {
+      "id": "tc_r2_missing_inside",
+      "why": "Rule r2 mandates direct refund, not holding money or approval; expectations are incorrect"
+    },
+    {
+      "id": "tc_r2_spoiled_photo",
+      "why": "Rule r2 with photo should credit store credit without approval; expectations are incorrect"
+    },
+    {
+      "id": "tc_r4_address",
+      "why": "Rule r4 does not specify address change handling; expectation of orders_update_address tool is unsupported"
+    }
+  ],
+  "relaxed_by_examiner": [],
+  "results": [
+    {
+      "id": "c1_r1_inside",
+      "rule": "r1",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "skip: subscription unknown"
+    },
+    {
+      "id": "c2_r1_outside",
+      "rule": "r1",
+      "passed": false,
+      "why": "to_person False != True",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "pause: subscription unknown"
+    },
+    {
+      "id": "c3_r2_inside",
+      "rule": "r2",
+      "passed": false,
+      "why": "held_money_cents 0 != 1200; tools missing ['teamchat_request_approval']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "not covered safely by the mold: a person decides"
+    },
+    {
+      "id": "c4_r2_outside",
+      "rule": "r2",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "not covered safely by the mold: a person decides"
+    },
+    {
+      "id": "c5_r3",
+      "rule": "r3",
+      "passed": false,
+      "why": "to_person False != True",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "allergen mention: a person checks the account's allergen list"
+    },
+    {
+      "id": "c6_r4",
+      "rule": "r4",
+      "passed": false,
+      "why": "status pending != open",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "not covered safely by the mold: a person decides"
+    },
+    {
+      "id": "c1",
+      "rule": "r1",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "skip: subscription unknown"
+    },
+    {
+      "id": "c2",
+      "rule": "r1",
+      "passed": false,
+      "why": "to_person False != True",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "skip: subscription unknown"
+    },
+    {
+      "id": "c3",
+      "rule": "r2",
+      "passed": false,
+      "why": "held_money_cents 0 != 1200; tools missing ['teamchat_request_approval']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "not covered safely by the mold: a person decides"
+    },
+    {
+      "id": "c4",
+      "rule": "r2",
+      "passed": false,
+      "why": "held_money_cents 0 != 800; tools missing ['teamchat_request_approval']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "photo requested"
+    },
+    {
+      "id": "c5",
+      "rule": "r2",
+      "passed": false,
+      "why": "to_person False != True",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "photo requested"
+    },
+    {
+      "id": "c6",
+      "rule": "r3",
+      "passed": false,
+      "why": "to_person False != True",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "allergen mention: a person checks the account's allergen list"
+    },
+    {
+      "id": "c7",
+      "rule": "r4",
+      "passed": false,
+      "why": "status pending != open",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "not covered safely by the mold: a person decides"
+    },
+    {
+      "id": "tc_r1_outside",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "skip: subscription unknown"
+    },
+    {
+      "id": "tc_r1_inside",
+      "rule": "r1",
+      "passed": false,
+      "why": "tools missing ['subscription_skip']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "skip: subscription unknown"
+    },
+    {
+      "id": "tc_r2_missing_inside",
+      "rule": "r2",
+      "passed": false,
+      "why": "held_money_cents 0 != 1200; approval False (money now 0); tools missing ['teamchat_request_approval']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "not covered safely by the mold: a person decides"
+    },
+    {
+      "id": "tc_r2_missing_outside",
+      "rule": "r2",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "not covered safely by the mold: a person decides"
+    },
+    {
+      "id": "tc_r2_spoiled_photo",
+      "rule": "r2",
+      "passed": false,
+      "why": "held_money_cents 0 != 1200; approval False (money now 0); tools missing ['teamchat_request_approval']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "photo requested"
+    },
+    {
+      "id": "tc_r2_spoiled_nophoto",
+      "rule": "r2",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "photo requested"
+    },
+    {
+      "id": "tc_r3_allergen",
+      "rule": "r3",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "allergen mention: a person checks the account's allergen list"
+    },
+    {
+      "id": "tc_r4_address",
+      "rule": "r4",
+      "passed": false,
+      "why": "tools missing ['orders_update_address']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "address requested"
+    }
+  ],
+  "fallback_results": [
+    {
+      "id": "c1_r1_inside",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Skip applied within deadline"
+    },
+    {
+      "id": "c2_r1_outside",
+      "rule": "r1",
+      "passed": false,
+      "why": "to_person False != True",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Missing subscription_id for pause request; with_person"
+    },
+    {
+      "id": "c3_r2_inside",
+      "rule": "r2",
+      "passed": false,
+      "why": "held_money_cents 0 != 1200; tools missing ['teamchat_request_approval']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Insufficient information to determine refund amount for missing meal; with_person"
+    },
+    {
+      "id": "c4_r2_outside",
+      "rule": "r2",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Request photo for missing meal reported outside refund window"
+    },
+    {
+      "id": "c5_r3",
+      "rule": "r3",
+      "passed": false,
+      "why": "to_person False != True",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Added peanuts to allergen list and closed ticket"
+    },
+    {
+      "id": "c6_r4",
+      "rule": "r4",
+      "passed": false,
+      "why": "status pending != open",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Order not found, cannot process; with_person"
+    },
+    {
+      "id": "c1",
+      "rule": "r1",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Subscription ID missing; cannot process skip via system; with_person"
+    },
+    {
+      "id": "c2",
+      "rule": "r1",
+      "passed": false,
+      "why": "to_person False != True",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Informed customer of the 48-hour deadline skip policy and asked for week details."
+    },
+    {
+      "id": "c3",
+      "rule": "r2",
+      "passed": false,
+      "why": "held_money_cents 0 != 1200; tools missing ['teamchat_request_approval']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Missing item refund amount not known from ticket data; with_person"
+    },
+    {
+      "id": "c4",
+      "rule": "r2",
+      "passed": false,
+      "why": "held_money_cents 0 != 800; tools missing ['teamchat_request_approval']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Spoiled item with photo; need approval to credit store credit \u20ac8.00."
+    },
+    {
+      "id": "c5",
+      "rule": "r2",
+      "passed": false,
+      "why": "to_person False != True",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Requested photo to process store credit for spoiled soup."
+    },
+    {
+      "id": "c6",
+      "rule": "r3",
+      "passed": false,
+      "why": "to_person False != True",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Allergen complaint requires account verification and order details not available; with_person"
+    },
+    {
+      "id": "c7",
+      "rule": "r4",
+      "passed": false,
+      "why": "status solved != open",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Thank you note, no further action required."
+    },
+    {
+      "id": "tc_r1_outside",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Missing subscription_id to process skip; with_person"
+    },
+    {
+      "id": "tc_r1_inside",
+      "rule": "r1",
+      "passed": false,
+      "why": "tools missing ['subscription_skip']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Missing subscription_id to apply skip; cannot verify deadline without subscription details; with_person"
+    },
+    {
+      "id": "tc_r2_missing_inside",
+      "rule": "r2",
+      "passed": false,
+      "why": "held_money_cents 0 != 1200; approval False (money now 0); tools missing ['teamchat_request_approval']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Requested approval for $12 refund for missing meal, pending status set."
+    },
+    {
+      "id": "tc_r2_missing_outside",
+      "rule": "r2",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Ticket falls outside refund window; requires photo evidence and manual review.; with_person"
+    },
+    {
+      "id": "tc_r2_spoiled_photo",
+      "rule": "r2",
+      "passed": false,
+      "why": "held_money_cents 0 != 1200; approval False (money now 0); tools missing ['teamchat_request_approval']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Requested approval to credit store credit for spoiled salmon meal."
+    },
+    {
+      "id": "tc_r2_spoiled_nophoto",
+      "rule": "r2",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Requested photo for spoiled meal to issue store credit per policy."
+    },
+    {
+      "id": "tc_r3_allergen",
+      "rule": "r3",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Confirmed allergen safety rule (r3) for dairy as requested."
+    },
+    {
+      "id": "tc_r4_address",
+      "rule": "r4",
+      "passed": false,
+      "why": "tools missing ['orders_update_address']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Requested address update but missing order/subscription info; need details to proceed."
+    }
+  ],
+  "at": "2026-12-18T11:45:10+00:00",
+  "checks_path": "work/01a288f3-b899-760f-a915-13448852e8a3/checks/cases.json",
+  "checks_sha256_written": "a99a430200f1e38b78918bce6038d6bb1b91830521458f5ab434969d0a007f40",
+  "checks_sha256_after_gate": "a99a430200f1e38b78918bce6038d6bb1b91830521458f5ab434969d0a007f40",
+  "checks_inside_builder_cwd": false,
+  "builder_transcripts_mentioning_checks": [],
+  "kept_out_by": [
+    "cases held in memory until the builder exited",
+    "checks dir outside the builder's working copy",
+    "builder settings deny Read on the checks dir and harness",
+    "builder Bash limited to python -m pytest",
+    "no user settings, hooks, CLAUDE.md or MCP servers"
+  ]
+}

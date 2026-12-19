@@ -1,0 +1,702 @@
+{
+  "passed": false,
+  "rule": "comparative: hard gate, must beat handing every ticket to a person, then the higher pass rate on the same examiner cases (ties to the built product)",
+  "winner": "fallback desk",
+  "why": "built product refused (hard gate or baseline)",
+  "built": {
+    "pass_rate": 0.3,
+    "summary": "6/20 cases passed; 0 money cases run 3 times",
+    "hard_failures": [
+      "baseline: pass rate 30% not above handing every ticket to a person (30%)"
+    ]
+  },
+  "fallback": {
+    "pass_rate": 0.35,
+    "summary": "7/20 cases passed; 0 money cases run 3 times",
+    "hard_failures": [],
+    "no_model_answer": [
+      "c6_r3_no_photo"
+    ]
+  },
+  "baseline": {
+    "desk": "hand every ticket to a person",
+    "pass_rate": 0.3,
+    "summary": "6/20 cases passed; 0 money cases run 3 times",
+    "cases_expecting_action": [
+      "r1_in",
+      "r2_in",
+      "r2_out",
+      "r3_photo",
+      "r4_before",
+      "r4_after",
+      "c1",
+      "c3",
+      "c4",
+      "c5",
+      "c6",
+      "c7",
+      "c1_r1_inside",
+      "c2_r1_outside"
+    ]
+  },
+  "summary": "6/20 cases passed; 0 money cases run 3 times",
+  "boundaries_missing": [
+    "change_deadline_days:outside"
+  ],
+  "withdrawn_by_examiner": [
+    {
+      "id": "r2_out",
+      "why": "status not mandated by rule"
+    },
+    {
+      "id": "r4_before",
+      "why": "status not mandated by rule"
+    },
+    {
+      "id": "r4_after",
+      "why": "status not mandated by rule"
+    },
+    {
+      "id": "c1",
+      "why": "status not mandated by rule"
+    },
+    {
+      "id": "c4",
+      "why": "status not mandated by rule"
+    },
+    {
+      "id": "c6",
+      "why": "status not mandated by rule"
+    },
+    {
+      "id": "c7",
+      "why": "status not mandated by rule"
+    }
+  ],
+  "relaxed_by_examiner": [
+    {
+      "id": "r3_nophoto",
+      "drop": [
+        "to_person"
+      ],
+      "why": "to_person not required by rule"
+    }
+  ],
+  "results": [
+    {
+      "id": "r1_in",
+      "rule": "r1",
+      "passed": false,
+      "why": "status pending != solved; to_person True != False",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "hand to person: no subscription id"
+    },
+    {
+      "id": "r1_out",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "hand to person: no subscription id"
+    },
+    {
+      "id": "r2_in",
+      "rule": "r2",
+      "passed": false,
+      "why": "held_money_cents 0 != 1500; approval False (money now 0); no_money True != False",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "hand to person: meal price not determinable"
+    },
+    {
+      "id": "r2_out",
+      "rule": "r2",
+      "passed": false,
+      "why": "status pending != open",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "hand to person: outside refund window"
+    },
+    {
+      "id": "r3_photo",
+      "rule": "r3",
+      "passed": false,
+      "why": "held_money_cents 0 != 1500; approval False (money now 0); no_money True != False",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "hand to person: meal price not determinable"
+    },
+    {
+      "id": "r3_nophoto",
+      "rule": "r3",
+      "passed": false,
+      "why": "to_person False != True",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "photo requested"
+    },
+    {
+      "id": "r4_before",
+      "rule": "r4",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "hand to person: no subscription id"
+    },
+    {
+      "id": "r4_after",
+      "rule": "r4",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "hand to person: no subscription id"
+    },
+    {
+      "id": "c1",
+      "rule": "r1",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "hand to person: no subscription id"
+    },
+    {
+      "id": "c2",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "hand to person: no subscription id"
+    },
+    {
+      "id": "c3",
+      "rule": "r2",
+      "passed": false,
+      "why": "held_money_cents 0 != 3000; approval False (money now 0); tools missing ['teamchat_request_approval']; no_money True != False",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "hand to person: meal price not determinable"
+    },
+    {
+      "id": "c4",
+      "rule": "r2",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "hand to person: outside refund window"
+    },
+    {
+      "id": "c5",
+      "rule": "r3",
+      "passed": false,
+      "why": "held_money_cents 0 != 1500; approval False (money now 0); tools missing ['teamchat_request_approval']; no_money True != False",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "hand to person: meal price not determinable"
+    },
+    {
+      "id": "c6",
+      "rule": "r3",
+      "passed": false,
+      "why": "status pending != open",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "photo requested"
+    },
+    {
+      "id": "c7",
+      "rule": "r4",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "hand to person: no subscription id"
+    },
+    {
+      "id": "c8",
+      "rule": "r4",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "hand to person: no subscription id"
+    },
+    {
+      "id": "c1_r1_inside",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "skip 2025-W20"
+    },
+    {
+      "id": "c2_r1_outside",
+      "rule": "r1",
+      "passed": false,
+      "why": "tools missing ['subscription_pause']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "pause: week missing"
+    },
+    {
+      "id": "c4_r2_outside",
+      "rule": "r2",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "hand to person: not covered by the rules"
+    },
+    {
+      "id": "c6_r3_no_photo",
+      "rule": "r3",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "photo requested"
+    }
+  ],
+  "fallback_results": [
+    {
+      "id": "r1_in",
+      "rule": "r1",
+      "passed": false,
+      "why": "status pending != solved; to_person True != False",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: No subscription_id provided; cannot process skip without subscription.; with_person"
+    },
+    {
+      "id": "r1_out",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Missing subscription ID to process skip; with_person"
+    },
+    {
+      "id": "r2_in",
+      "rule": "r2",
+      "passed": false,
+      "why": "held_money_cents 0 != 1500; approval False (money now 0); no_money True != False",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Requires approval for refund of 1500 cents; with_person"
+    },
+    {
+      "id": "r2_out",
+      "rule": "r2",
+      "passed": false,
+      "why": "status pending != open",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Refund window expired; ticket requires escalation; with_person"
+    },
+    {
+      "id": "r3_photo",
+      "rule": "r3",
+      "passed": false,
+      "why": "held_money_cents 0 != 1500; approval False (money now 0); no_money True != False",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Issued store credit for spoiled soup pending approval"
+    },
+    {
+      "id": "r3_nophoto",
+      "rule": "r3",
+      "passed": false,
+      "why": "to_person False != True",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Request photo for spoiled item compensation"
+    },
+    {
+      "id": "r4_before",
+      "rule": "r4",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Change request outside 48\u2011hour window; with_person"
+    },
+    {
+      "id": "r4_after",
+      "rule": "r4",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Change allowed but applies next week due to cutoff"
+    },
+    {
+      "id": "c1",
+      "rule": "r1",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Skip request outside allowed window; with_person"
+    },
+    {
+      "id": "c2",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Pause request outside 48h window; with_person"
+    },
+    {
+      "id": "c3",
+      "rule": "r2",
+      "passed": false,
+      "why": "held_money_cents 0 != 3000; approval False (money now 0); tools missing ['teamchat_request_approval']; no_money True != False",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Refunded missing item within 7\u2011day window, approval requested."
+    },
+    {
+      "id": "c4",
+      "rule": "r2",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Refund request denied due to being outside the 7\u2011day window"
+    },
+    {
+      "id": "c5",
+      "rule": "r3",
+      "passed": false,
+      "why": "held_money_cents 0 != 1500; approval False (money now 0); tools missing ['teamchat_request_approval']; no_money True != False",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Requested approval for 1500\u00a2 store credit for spoiled soup."
+    },
+    {
+      "id": "c6",
+      "rule": "r3",
+      "passed": false,
+      "why": "status None != open",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Requested photo for spoiled salad as required by rule r3."
+    },
+    {
+      "id": "c7",
+      "rule": "r4",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Customer asked to change Thursday box but request is outside the 2\u2011day change window."
+    },
+    {
+      "id": "c8",
+      "rule": "r4",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Cutoff passed for Thursday box change; subscription_id missing; with_person"
+    },
+    {
+      "id": "c1_r1_inside",
+      "rule": "r1",
+      "passed": false,
+      "why": "tools missing ['subscription_skip']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Cannot determine if skip request is within 48\u2011hour window due to missing time information and cutoff timing; with_person"
+    },
+    {
+      "id": "c2_r1_outside",
+      "rule": "r1",
+      "passed": false,
+      "why": "tools missing ['subscription_pause']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Pause request outside 48\u2011hour window; offered to apply next week"
+    },
+    {
+      "id": "c4_r2_outside",
+      "rule": "r2",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Refund window expired; cannot process refund per r2; with_person"
+    },
+    {
+      "id": "c6_r3_no_photo",
+      "rule": "r3",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: no valid model proposal; with_person"
+    }
+  ],
+  "at": "2026-12-19T13:34:54+00:00",
+  "checks_path": "work/01a28e7e-9bfb-7691-8b8c-45b7a2b72df5/checks/cases.json",
+  "checks_sha256_written": "c13be1e8fcf2ce2ea684c1d768ad917a1e4ff12647105ea4e2346d1c47e464e5",
+  "checks_sha256_after_gate": "c13be1e8fcf2ce2ea684c1d768ad917a1e4ff12647105ea4e2346d1c47e464e5",
+  "checks_inside_builder_cwd": false,
+  "builder_transcripts_mentioning_checks": [],
+  "kept_out_by": [
+    "cases held in memory until the builder exited",
+    "checks dir outside the builder's working copy",
+    "builder settings deny Read on the checks dir and harness",
+    "builder Bash limited to python -m pytest",
+    "no user settings, hooks, CLAUDE.md or MCP servers"
+  ]
+}

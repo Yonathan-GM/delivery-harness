@@ -18,10 +18,12 @@ Each claim names the file that shows it. Gaps are listed at the end; nothing bel
 ## Gaps (disclosed)
 
 1. **Halden and early contract-check releases have no product repo.** The Halden desk was hand-built in this repo (`apps/halden/`); the commits in those `RELEASES.md` rows (`efe633f`, `733a86d`, `6ba5671`, `7d7eac9`) are commits of this harness repo, not of a bot product repo. Only rows with a Repo link are factory-built products.
-2. **The built desk has not beaten the fallback on Larkspur.** In run 01a2884a the built product served but handed most tickets to a person (low outcome). In runs 01a288f3 and 01a28e7e the gate refused it (equal to the hand-everything baseline). Best Larkspur score: 53.
+2. **The built desk has not beaten the fallback on Larkspur.** In run 01a2884a the built product served but handed most tickets to a person (low outcome). In runs 01a288f3 and 01a28e7e the gate refused it (equal to the hand-everything baseline). Best Larkspur score: 56 (run 01a2904f).
 3. **Interim score (96) came from the hand-built Halden desk.** The generic path scored 59 on the same client.
-4. **Final 2 (sandbox container run)** [[not completed / status]].
-5. **Platform outages:** two Larkspur runs never received their order (01a28ce3, 01a28e06) and run 01a28e7e lost deliveries during the 19 Dec overload; organisers confirmed all three in #all-tenx-support.
+4. **Final 2 (sandbox container run) was not completed.** No OCI image or sandbox run was submitted.
+5. **Platform outages:** two Larkspur runs never received their order (01a28ce3, 01a28e06) and run 01a28e7e lost deliveries during the 19 Dec overload; organisers confirmed all three in #all-tenx-support. Runs 01a28e7e and 01a28f15 lost deliveries when Sim Hours world calls timed out; run 01a28f5d was stopped during a further outage.
 6. **Thin examiner case sets:** in run 01a28e7e the examiner withdrew 7 of 20 cases as "status not mandated by rule".
 7. **Relay transport only** for graded runs; the HTTPS webhook path is implemented but was not reachable from Sim Hours during the week.
-8. **Builder spend cap** ($0.40 per build, `HARNESS_BUILDER_MAX_USD`) keeps builds short; longer builds were not tried.
+8. The examiner's cases favour hand-offs: in run 01a28f15 handing every ticket to a person passed 11/19, more than the built desk (10/19) or the fallback (9/19).
+9. The reader chain has no total time cap: Groq HTTP 429s and Gemini calls of 30–180 s were seen in run logs.
+10. **Builder spend cap** ($0.40 per build, `HARNESS_BUILDER_MAX_USD`) keeps builds short; longer builds were not tried.

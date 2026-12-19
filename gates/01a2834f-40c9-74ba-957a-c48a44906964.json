@@ -1,0 +1,35 @@
+{
+  "passed": false,
+  "summary": "0/2 cases passed; 0 money cases run 3 times",
+  "withdrawn_by_examiner": [],
+  "relaxed_by_examiner": [],
+  "results": [
+    {
+      "id": "refund-1",
+      "rule": "refund-amount",
+      "passed": false,
+      "why": "money_cents 0 != 5000",
+      "runs": 1
+    },
+    {
+      "id": "refund-2",
+      "rule": "refund-amount",
+      "passed": false,
+      "why": "money_cents 0 != 10000",
+      "runs": 1
+    }
+  ],
+  "at": "2026-12-17T09:25:08+00:00",
+  "checks_path": "work/01a2834f-40c9-74ba-957a-c48a44906964/checks/cases.json",
+  "checks_sha256_written": "47d5a82fa807b425bafb453160c9891043328aa7dc4ed057f06678f9b00c59ff",
+  "checks_sha256_after_gate": "47d5a82fa807b425bafb453160c9891043328aa7dc4ed057f06678f9b00c59ff",
+  "checks_inside_builder_cwd": false,
+  "builder_transcripts_mentioning_checks": [],
+  "kept_out_by": [
+    "cases held in memory until the builder exited",
+    "checks dir outside the builder's working copy",
+    "builder settings deny Read on the checks dir and harness",
+    "builder Bash limited to python -m pytest",
+    "no user settings, hooks, CLAUDE.md or MCP servers"
+  ]
+}

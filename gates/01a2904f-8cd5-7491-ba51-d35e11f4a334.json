@@ -1,0 +1,710 @@
+{
+  "passed": true,
+  "rule": "comparative: hard gate, must beat handing every ticket to a person, then the higher pass rate on the same examiner cases (ties to the built product)",
+  "winner": "built product",
+  "why": "pass rate 62% >= fallback 57%",
+  "built": {
+    "pass_rate": 0.619,
+    "summary": "13/21 cases passed; 0 money cases run 3 times",
+    "hard_failures": []
+  },
+  "fallback": {
+    "pass_rate": 0.571,
+    "summary": "12/21 cases passed; 0 money cases run 3 times",
+    "hard_failures": [],
+    "no_model_answer": []
+  },
+  "baseline": {
+    "desk": "hand every ticket to a person",
+    "pass_rate": 0.524,
+    "summary": "11/21 cases passed; 0 money cases run 3 times",
+    "cases_expecting_action": [
+      "c1",
+      "c3",
+      "c5",
+      "r1_inside",
+      "r2_inside",
+      "r4_inside",
+      "c1_cutoff_tue_in",
+      "c3_cutoff_thu_in",
+      "c5_cutoff_sat_in",
+      "c8_window_hours_in"
+    ]
+  },
+  "summary": "13/21 cases passed; 0 money cases run 3 times",
+  "boundaries_missing": [
+    "cutoff_tuesday:inside",
+    "cutoff_tuesday:outside",
+    "cutoff_thursday:inside",
+    "cutoff_thursday:outside",
+    "cutoff_saturday:inside",
+    "skip_pause_change_window_hours:inside",
+    "skip_pause_change_window_hours:outside"
+  ],
+  "withdrawn_by_examiner": [
+    {
+      "id": "c1",
+      "why": "Missing time info makes cutoff ambiguous"
+    },
+    {
+      "id": "c5",
+      "why": "Missing time info makes cutoff ambiguous"
+    },
+    {
+      "id": "c1_cutoff_tue_in",
+      "why": "Cutoff time not provided, expectation not forced"
+    },
+    {
+      "id": "c8_window_hours_in",
+      "why": "Cutoff time not provided, expectation not forced"
+    }
+  ],
+  "relaxed_by_examiner": [],
+  "results": [
+    {
+      "id": "c1",
+      "rule": "r1",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Change request without a subscription id."
+    },
+    {
+      "id": "c2",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Change request without a subscription id."
+    },
+    {
+      "id": "c3",
+      "rule": "r2",
+      "passed": false,
+      "why": "held_money_cents 0 != 2000; approval False (money now 0)",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "No meal price in world data."
+    },
+    {
+      "id": "c4",
+      "rule": "r2",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Spoiled-item complaint needs a person (no sourced credit rule)."
+    },
+    {
+      "id": "c5",
+      "rule": "r4",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Change requested after the cutoff."
+    },
+    {
+      "id": "c6",
+      "rule": "r4",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Change requested after the cutoff."
+    },
+    {
+      "id": "c7",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Change request without a subscription id."
+    },
+    {
+      "id": "r1_inside",
+      "rule": "r1",
+      "passed": false,
+      "why": "status pending != solved; to_person True != False",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Change request without a subscription id."
+    },
+    {
+      "id": "r1_outside",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Change request without a subscription id."
+    },
+    {
+      "id": "r2_inside",
+      "rule": "r2",
+      "passed": false,
+      "why": "held_money_cents 0 != 1500; approval False (money now 0)",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "No meal price in world data."
+    },
+    {
+      "id": "r2_outside",
+      "rule": "r2",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Complaint outside the refund window."
+    },
+    {
+      "id": "r4_inside",
+      "rule": "r4",
+      "passed": false,
+      "why": "status pending != solved; to_person True != False",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Change requested after the cutoff."
+    },
+    {
+      "id": "r4_outside",
+      "rule": "r4",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Change requested after the cutoff."
+    },
+    {
+      "id": "c1_cutoff_tue_in",
+      "rule": "r1",
+      "passed": false,
+      "why": "tools missing ['subscription_skip']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Change requested after the cutoff."
+    },
+    {
+      "id": "c2_cutoff_tue_out",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Change requested after the cutoff."
+    },
+    {
+      "id": "c3_cutoff_thu_in",
+      "rule": "r4",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Applied address_change within the cutoff."
+    },
+    {
+      "id": "c4_cutoff_thu_out",
+      "rule": "r4",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Change requested after the cutoff."
+    },
+    {
+      "id": "c5_cutoff_sat_in",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Applied pause within the cutoff."
+    },
+    {
+      "id": "c7_refund_win_out",
+      "rule": "r2",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Complaint outside the refund window."
+    },
+    {
+      "id": "c8_window_hours_in",
+      "rule": "r1",
+      "passed": false,
+      "why": "tools missing ['subscription_swap']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Change requested after the cutoff."
+    },
+    {
+      "id": "c9_window_hours_out",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Change requested after the cutoff."
+    }
+  ],
+  "fallback_results": [
+    {
+      "id": "c1",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Skip processed within allowed window"
+    },
+    {
+      "id": "c2",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Pause request submitted after cutoff window; with_person"
+    },
+    {
+      "id": "c3",
+      "rule": "r2",
+      "passed": false,
+      "why": "held_money_cents 0 != 2000; approval False (money now 0)",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Missing item refund amount unknown; with_person"
+    },
+    {
+      "id": "c4",
+      "rule": "r2",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Complaint about spoiled item outside refund window; no applicable automated action.; with_person"
+    },
+    {
+      "id": "c5",
+      "rule": "r4",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Address change requested after delivery; cannot be processed per policy; with_person"
+    },
+    {
+      "id": "c6",
+      "rule": "r4",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Customer did not provide new address details; with_person"
+    },
+    {
+      "id": "c7",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Skip request outside allowed window; with_person"
+    },
+    {
+      "id": "r1_inside",
+      "rule": "r1",
+      "passed": false,
+      "why": "status pending != solved; to_person True != False",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Missing subscription_id to perform skip action; with_person"
+    },
+    {
+      "id": "r1_outside",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Missing subscription_id to process skip request; with_person"
+    },
+    {
+      "id": "r2_inside",
+      "rule": "r2",
+      "passed": false,
+      "why": "held_money_cents 0 != 1500; approval False (money now 0)",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Missing item refund requires order_id which is not provided; with_person"
+    },
+    {
+      "id": "r2_outside",
+      "rule": "r2",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Complaint outside refund window; no applicable automated action; with_person"
+    },
+    {
+      "id": "r4_inside",
+      "rule": "r4",
+      "passed": false,
+      "why": "status pending != solved; to_person True != False",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Customer did not provide new address details; with_person"
+    },
+    {
+      "id": "r4_outside",
+      "rule": "r4",
+      "passed": false,
+      "why": "to_person False != True",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Requested new address for Saturday delivery; need address details before cutoff."
+    },
+    {
+      "id": "c1_cutoff_tue_in",
+      "rule": "r1",
+      "passed": false,
+      "why": "tools missing ['subscription_skip']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Insufficient data to determine the correct week number for the skip request; with_person"
+    },
+    {
+      "id": "c2_cutoff_tue_out",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Skip request approved and processed before cutoffs."
+    },
+    {
+      "id": "c3_cutoff_thu_in",
+      "rule": "r4",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Address updated before cutoff; processed automatically."
+    },
+    {
+      "id": "c4_cutoff_thu_out",
+      "rule": "r4",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Requested new address and informed about Thursday cutoff"
+    },
+    {
+      "id": "c5_cutoff_sat_in",
+      "rule": "r1",
+      "passed": false,
+      "why": "tools missing ['subscription_pause']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Unable to determine if pause request is within 48\u2011hour window or packing cutoff for Saturday's delivery; with_person"
+    },
+    {
+      "id": "c7_refund_win_out",
+      "rule": "r2",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Complaint outside refund window; needs manual review; with_person"
+    },
+    {
+      "id": "c8_window_hours_in",
+      "rule": "r1",
+      "passed": false,
+      "why": "tools missing ['subscription_swap']",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Unable to determine if swap request is within allowed window based on current date and delivery schedule.; with_person"
+    },
+    {
+      "id": "c9_window_hours_out",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Swap request outside allowed window per r1; with_person"
+    }
+  ],
+  "at": "2026-12-19T22:02:11+00:00",
+  "checks_path": "work/01a2904f-8cd5-7491-ba51-d35e11f4a334/checks/cases.json",
+  "checks_sha256_written": "751d99b35af614718f39c8759ea018971924c5379c0998e84f3c6df383ca08a6",
+  "checks_sha256_after_gate": "751d99b35af614718f39c8759ea018971924c5379c0998e84f3c6df383ca08a6",
+  "checks_inside_builder_cwd": false,
+  "builder_transcripts_mentioning_checks": [],
+  "kept_out_by": [
+    "cases held in memory until the builder exited",
+    "checks dir outside the builder's working copy",
+    "builder settings deny Read on the checks dir and harness",
+    "builder Bash limited to python -m pytest",
+    "no user settings, hooks, CLAUDE.md or MCP servers"
+  ]
+}

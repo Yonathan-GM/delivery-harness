@@ -259,3 +259,13 @@ Planted by factory/examiner.py in a copy of the built `product/policy.py`, check
 | 1 | first comparison the cases run, flipped (<= <-> <, == <-> !=) | product/policy.py:105 | MISSED |
 | 2 | first cfg[...] value the cases run, shifted by +1 | product/policy.py:150 | MISSED |
 | 3 | first if-condition the cases run, negated | product/policy.py:49 | change_window_outside |
+
+## 2026-12-19 - built product larkspur-pantry-03a51a14 (run 01a2904f-8cd5-7491-ba51-d35e11f4a334)
+
+Planted by factory/examiner.py in a copy of the built `product/policy.py`, checked with the examiner's cases.
+
+| # | Bug planted | Where | Caught by |
+|---|---|---|---|
+| 1 | first comparison the cases run, flipped (<= <-> <, == <-> !=) | product/policy.py:113 | MISSED |
+| 2 | first cfg[...] value the cases run, shifted by +1 | - | not planted (no such code) |
+| 3 | first if-condition the cases run, negated | product/policy.py:20 | c3_cutoff_thu_in, c5_cutoff_sat_in |

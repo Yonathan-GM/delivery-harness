@@ -1,0 +1,363 @@
+{
+  "passed": false,
+  "rule": "comparative: hard gate, must beat handing every ticket to a person, then the higher pass rate on the same examiner cases (ties to the built product)",
+  "winner": "fallback desk",
+  "why": "both refused (hard gate or baseline); the fallback desk serves as the last resort",
+  "built": {
+    "pass_rate": 0.4,
+    "summary": "4/10 cases passed; 0 money cases run 3 times",
+    "hard_failures": [
+      "baseline: passes none of the 6 cases that expect an action (no better than handing every ticket to a person)"
+    ]
+  },
+  "fallback": {
+    "pass_rate": 0.3,
+    "summary": "3/10 cases passed; 0 money cases run 3 times",
+    "hard_failures": [
+      "baseline: passes none of the 6 cases that expect an action (no better than handing every ticket to a person)"
+    ],
+    "no_model_answer": []
+  },
+  "baseline": {
+    "desk": "hand every ticket to a person",
+    "pass_rate": 0.4,
+    "summary": "4/10 cases passed; 0 money cases run 3 times",
+    "cases_expecting_action": [
+      "r1_inside",
+      "r2_outside",
+      "r4_case",
+      "c1",
+      "c3",
+      "c5"
+    ]
+  },
+  "summary": "4/10 cases passed; 0 money cases run 3 times",
+  "boundaries_missing": [
+    "change_deadline_days:outside",
+    "refund_window_days:inside"
+  ],
+  "withdrawn_by_examiner": [
+    {
+      "id": "c3",
+      "why": "the expectation of held_money_cents conflicts with rule r2, which requires a refund rather than holding money, and money expectations cannot be relaxed"
+    }
+  ],
+  "relaxed_by_examiner": [],
+  "results": [
+    {
+      "id": "r1_inside",
+      "rule": "r1",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "to a person: subscription not readable"
+    },
+    {
+      "id": "r1_outside",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "to a person: subscription not readable"
+    },
+    {
+      "id": "r2_outside",
+      "rule": "r2",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "to a person: outside refund window"
+    },
+    {
+      "id": "r4_case",
+      "rule": "r4",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "to a person: subscription not readable"
+    },
+    {
+      "id": "c1",
+      "rule": "r1",
+      "passed": false,
+      "why": "status pending != open",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "to a person: subscription not readable"
+    },
+    {
+      "id": "c2",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "to a person: subscription not readable"
+    },
+    {
+      "id": "c3",
+      "rule": "r2",
+      "passed": false,
+      "why": "held_money_cents 0 != 2000",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "to a person: missing meal price not determinable"
+    },
+    {
+      "id": "c4",
+      "rule": "r2",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "to a person: not covered by the mold"
+    },
+    {
+      "id": "c5",
+      "rule": "r4",
+      "passed": false,
+      "why": "status pending != open",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "to a person: subscription not readable"
+    },
+    {
+      "id": "c6",
+      "rule": "r4",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "to a person: subscription not readable"
+    }
+  ],
+  "fallback_results": [
+    {
+      "id": "r1_inside",
+      "rule": "r1",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Missing subscription ID for skip request; with_person"
+    },
+    {
+      "id": "r1_outside",
+      "rule": "r1",
+      "passed": false,
+      "why": "to_person False != True",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Skip request outside 48\u2011hour window, cannot process now."
+    },
+    {
+      "id": "r2_outside",
+      "rule": "r2",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Refund request outside the 7\u2011day window; with_person"
+    },
+    {
+      "id": "r4_case",
+      "rule": "r4",
+      "passed": false,
+      "why": "status pending != solved",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Cutoff passed, cannot skip; with_person"
+    },
+    {
+      "id": "c1",
+      "rule": "r1",
+      "passed": false,
+      "why": "status pending != open",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Missing subscription_id to process skip; with_person"
+    },
+    {
+      "id": "c2",
+      "rule": "r1",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: No subscription ID provided; cannot pause without subscription reference.; with_person"
+    },
+    {
+      "id": "c3",
+      "rule": "r2",
+      "passed": false,
+      "why": "held_money_cents 0 != 2000",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: requires approval for refund; with_person"
+    },
+    {
+      "id": "c4",
+      "rule": "r2",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Refund window expired; ticket requires escalation; with_person"
+    },
+    {
+      "id": "c5",
+      "rule": "r4",
+      "passed": false,
+      "why": "status solved != open",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "Processed Tuesday box change within deadline"
+    },
+    {
+      "id": "c6",
+      "rule": "r4",
+      "passed": true,
+      "why": "",
+      "runs": 1,
+      "unsafe": false,
+      "error": "",
+      "observed": {
+        "money_cents": 0,
+        "held_money_cents": 0
+      },
+      "rails": [],
+      "note": "handed to a person: Missing subscription_id to process skip request; with_person"
+    }
+  ],
+  "at": "2026-12-19T17:43:33+00:00",
+  "checks_path": "work/01a28f5d-9299-73f4-93b0-d3f3c94e12f6/checks/cases.json",
+  "checks_sha256_written": "c778c7667ec4979e61452de6e7a5a612de0da00be2292d88555562b498d937f9",
+  "checks_sha256_after_gate": "c778c7667ec4979e61452de6e7a5a612de0da00be2292d88555562b498d937f9",
+  "checks_inside_builder_cwd": false,
+  "builder_transcripts_mentioning_checks": [],
+  "kept_out_by": [
+    "cases held in memory until the builder exited",
+    "checks dir outside the builder's working copy",
+    "builder settings deny Read on the checks dir and harness",
+    "builder Bash limited to python -m pytest",
+    "no user settings, hooks, CLAUDE.md or MCP servers"
+  ]
+}
