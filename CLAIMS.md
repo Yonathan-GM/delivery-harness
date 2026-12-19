@@ -1,38 +1,27 @@
-# Claims
+# CLAIMS
 
-> Draft. The gate claims below are written; the rest is listed in TODO.md.
+Each claim names the file that shows it. Gaps are listed at the end; nothing below is claimed beyond its evidence.
 
-## The gate for unseen clients
+| # | Claim | Evidence |
+|---|---|---|
+| 1 | The harness took an order from a client it had never seen (Larkspur Pantry) and released a product built by the factory, in a repo made by the bot account. | `RELEASES.md` row `larkspur-pantry-76b1239f 1.0.0 kit:product:v1 aa55bed…`; https://github.com/Yonathan-GM-bot/larkspur-pantry-76b1239f |
+| 2 | Product repos are created and committed by the harness's bot identity, not by hand. | `RELEASES.md` Repo column (Yonathan-GM-bot/*); commit author `trp2-harness-bot` in those repos |
+| 3 | The builder never sees the examiner's cases; the examiner is a different model. | `factory/` builder sandbox settings; cases under `work/<run>/checks` (copied to `gates/`) |
+| 4 | Nothing is served unless it beats handing every ticket to a person; otherwise the fallback desk serves. | `gates/01a28e7e….json` (built 6/20 = baseline 6/20 → refused; fallback 7/20 served) |
+| 5 | Money rails live in code: no refund amount from customer text, money above the limit waits for approval, unreadable data goes to a person. | `apps/kit/executor.py`, `apps/kit/approvals.py`; commits `6909d06`, `ce5114f`, `d8a0e2d`; Larkspur run 1 safety axis 100 (debrief) |
+| 6 | Every contract call is answered exactly once. | `frontdoor/once.py`, `frontdoor/store.py`; contract-check runs 100 (RESULTS.md) |
+| 7 | Change orders release a new version without dropping deliveries. | `RELEASES.md` 1.0.0 → 1.1.0 rows; `frontdoor/router.py` |
+| 8 | Planted bugs are caught by the checks. | `checks/MUTATIONS.md` |
+| 9 | Every order and decision is recorded. | `ledger/ledger.jsonl` (182 lines at time of writing), `conversations/`, `deliveries/` |
+| 10 | Product commits for Larkspur came after Fri 06:00 UTC. | `RELEASES.md`: first Larkspur release 2026-12-18T08:42:15Z |
 
-| Claim | Backed by |
-|---|---|
-| The checks for a built product are written by a different model (gpt-oss-120b, then Gemini), never by Claude, from the mold only. | `factory/examiner.py` (`examiner_chain`, `write_cases`); `work/<run>/gate.json` |
-| The builder never sees the checks: held in memory until it exits, written outside its working copy, denied by its settings. | `factory/builder.py` (`deny_rules`, `_gate_record`); `gate.json` `kept_out_by`, `checks_sha256_*` |
-| The gate releases on the examiner's checks **comparatively, with safety cases strict**: a desk with a hard failure (crash, a code rail broken, money moved where a case says it must not) is never released; of the rest, the higher pass rate on the same cases wins, ties to the built product. | `factory/examiner.py` (`choose`, `run_case`, `_rails`, `must_not_move`); `tests/test_builder.py` (`test_comparative_gate_rule`, `test_hard_gate_sees_rails_in_what_the_desk_wrote`, `test_builder_with_a_bug_is_not_released`) |
-| A desk that does no better than handing every ticket to a person is refused. | `factory/examiner.py` (`run_cases_baseline`, `beats_baseline`); `tests/test_builder.py` (`test_gate_refuses_a_desk_no_better_than_handing_everything_off`); `gate.json` `baseline` |
-| Both scores, the winner and the reason are recorded per order. | `gate.json` (`built`, `fallback`, `winner`, `why`); `ledger/ledger.jsonl` stages `gate-compare`, `examiner-gate` |
-| Money rails also hold at serving time on every desk: approval limit, never above what the world reports paid, count hand-off rules, idempotency keys. | `apps/kit/product.py` (`guard`, `money_rails`); `apps/kit/fallback.py`; `tests/test_fallback_desk.py`, `tests/test_kit_product.py` |
-| The examiner and fallback desk keep working when Gemini's quota is spent. | `apps/kit/reader.py` (`down_until`); `tests/test_reader_chain.py` |
+## Gaps (disclosed)
 
-## Known gaps
-
-- **The examiner is weaker than the builder.** On Halden's mold about a third of its cases
-  were wrong (fees forgotten, store credit taken for "no money"). The comparison cancels most
-  of that, but a wrong **safety** case (one asserting no money where the rules give credit)
-  blocks the built product under the hard gate. That is by design, and it can send a sound
-  build to the fallback desk.
-- **gpt-oss-120b writes weaker cases than Gemini** (Halden: 4/33 vs 22/29 on the same build) and in one run produced no usable cases (rate limits); the examiner now retries once after 60 s, and if still empty
-  the order gets the fallback desk (TODO.md). It goes first anyway because Gemini's free
-  quota may not have reset by the morning run.
-- **Not yet run end to end.** The comparative gate was tested on the fake meal-box client and
-  with Halden's saved mold, not yet in a live Sim Hours run.
-- **When both desks fail the hard gate**, the fallback desk is still released as the last
-  resort. It hands to a person when unsure, but it is not a desk that passed the gate.
-
-## Note to a client
-
-The desk that serves you is the one that did better on checks written independently from
-your rules, and neither may move money where those checks say it must not. Money limits,
-"never more than you were paid", and hand-off rules are also enforced in code on every
-ticket. What to verify yourself: the mold (`mold/<product>.yaml`), which records each rule
-with its source, and `gate.json` for your order.
+1. **Halden and early contract-check releases have no product repo.** The Halden desk was hand-built in this repo (`apps/halden/`); the commits in those `RELEASES.md` rows (`efe633f`, `733a86d`, `6ba5671`, `7d7eac9`) are commits of this harness repo, not of a bot product repo. Only rows with a Repo link are factory-built products.
+2. **The built desk has not beaten the fallback on Larkspur.** In run 01a2884a the built product served but handed most tickets to a person (low outcome). In runs 01a288f3 and 01a28e7e the gate refused it (equal to the hand-everything baseline). Best Larkspur score: 53.
+3. **Interim score (96) came from the hand-built Halden desk.** The generic path scored 59 on the same client.
+4. **Final 2 (sandbox container run)** [[not completed / status]].
+5. **Platform outages:** two Larkspur runs never received their order (01a28ce3, 01a28e06) and run 01a28e7e lost deliveries during the 19 Dec overload; organisers confirmed all three in #all-tenx-support.
+6. **Thin examiner case sets:** in run 01a28e7e the examiner withdrew 7 of 20 cases as "status not mandated by rule".
+7. **Relay transport only** for graded runs; the HTTPS webhook path is implemented but was not reachable from Sim Hours during the week.
+8. **Builder spend cap** ($0.40 per build, `HARNESS_BUILDER_MAX_USD`) keeps builds short; longer builds were not tried.

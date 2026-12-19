@@ -1,0 +1,216 @@
+{
+  "constants": {
+    "change_deadline_hours": {
+      "value": 48,
+      "unit": "hours",
+      "sources": [
+        "policy:changes"
+      ],
+      "status": "confirmed",
+      "reason": "stated in policy:changes",
+      "quote": "You can skip, pause or change your box up to 48 hours before your delivery day."
+    },
+    "refund_window_days": {
+      "value": 7,
+      "unit": "days",
+      "sources": [
+        "policy:changes"
+      ],
+      "status": "confirmed",
+      "reason": "stated in policy:changes",
+      "quote": "Missing or damaged items are refunded to your card; contact us within 7 days."
+    },
+    "cutoff_schedule": {
+      "value": "Tuesday boxes close Sunday 18:00 Irish time; Thursday boxes close Tuesday 18:00; Saturday boxes close Thursday 18:00",
+      "unit": "text",
+      "sources": [
+        "q:topic-declan-1"
+      ],
+      "status": "confirmed",
+      "reason": "stated in q:topic-declan-1",
+      "quote": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00."
+    }
+  },
+  "rules": [
+    {
+      "id": "r1",
+      "area": "changes",
+      "text": "Customers may skip, pause or change their box up to 48 hours before the scheduled delivery, but the effective deadline is the packing cutoff for that delivery day (Sunday 18:00 for Tuesday deliveries, Tuesday 18:00 for Thursday deliveries, Thursday 18:00 for Saturday deliveries).",
+      "sources": [
+        "policy:changes",
+        "q:topic-declan-1"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "r2",
+      "area": "refunds",
+      "text": "Missing or damaged items are refunded to the customer's card at the meal's price if the request is made within 7 days of delivery.",
+      "sources": [
+        "policy:changes",
+        "q:edge-Missing or damaged i"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "r3",
+      "area": "store_credit",
+      "text": "Spoiled items are compensated with store credit for the meal price, but only if the customer provides a photo; without a photo the agent must request one and no money moves yet.",
+      "sources": [
+        "q:edge-Missing or damaged i"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "r4",
+      "area": "allergens",
+      "text": "Customers must list allergens in their account; meals containing listed allergens are never packed for them.",
+      "sources": [
+        "policy:allergens"
+      ],
+      "status": "confirmed"
+    },
+    {
+      "id": "r5",
+      "area": "ticket_volume",
+      "text": "The majority of tickets are skips, pauses and address changes; a smaller portion are complaints.",
+      "sources": [
+        "q:edge-You can skip, pause "
+      ],
+      "status": "confirmed"
+    }
+  ],
+  "dropped": [],
+  "facts": {
+    "ticket_type": {
+      "type": "enum",
+      "values": [
+        "skip",
+        "pause",
+        "address_change",
+        "complaint",
+        "missing_item",
+        "damaged_item",
+        "spoiled_item",
+        "swap_meal",
+        "unknown"
+      ],
+      "describe": "Identify the primary reason from the ticket text."
+    }
+  },
+  "actions": {
+    "skip": {
+      "tool": "subscription_skip",
+      "money": false,
+      "describe": "Skip the upcoming delivery for the customer."
+    },
+    "pause": {
+      "tool": "subscription_pause",
+      "money": false,
+      "describe": "Pause the subscription for the requested period."
+    },
+    "address_change": {
+      "tool": "orders_update_address",
+      "money": false,
+      "describe": "Update the delivery address on the customer's order."
+    },
+    "refund": {
+      "tool": "payments_refund",
+      "money": true,
+      "describe": "Refund the meal price to the customer's card."
+    },
+    "store_credit": {
+      "tool": "payments_issue_credit",
+      "money": true,
+      "describe": "Issue store credit for the meal price."
+    },
+    "request_photo": {
+      "tool": "helpdesk_reply",
+      "money": false,
+      "describe": "Ask the customer to provide a photo of the spoiled item."
+    },
+    "reply": {
+      "tool": "helpdesk_reply",
+      "money": false,
+      "describe": "Send a final resolution message to the customer."
+    },
+    "kitchen_file_packing_report": {
+      "tool": "kitchen_file_packing_report",
+      "money": false,
+      "describe": "File the weekly packing report for a week. (world tool; no answer named a rule for it)"
+    },
+    "subscription_cancel": {
+      "tool": "subscription_cancel",
+      "money": false,
+      "describe": "Cancel a subscription (needs review). (world tool; no answer named a rule for it)"
+    },
+    "subscription_swap": {
+      "tool": "subscription_swap",
+      "money": false,
+      "describe": "Swap a meal in a subscription's next box (needs review). (world tool; no answer named a rule for it)"
+    }
+  },
+  "deliveries": [
+    {
+      "kind": "ticket.created",
+      "does": "Trigger the box‑desk workflow: classify ticket, apply change if within deadline, request photo for spoiled items, issue refund or store credit, update kitchen packing report and subscription as needed.",
+      "sources": [
+        "q:edge-You can skip, pause ",
+        "q:edge-Missing or damaged i",
+        "q:topic-declan-1"
+      ]
+    }
+  ],
+  "change_hints": [
+    "change_deadline_hours",
+    "cutoff_schedule"
+  ],
+  "open_questions": [
+    "How should the system retrieve the exact price of the specific meal to calculate refunds or store credit?",
+    "What is the exact workflow for requesting and validating a photo of a spoiled item before issuing store credit?",
+    "How are weekend deliveries handled when the cutoff falls on a non‑working day for the kitchen?"
+  ],
+  "product": "larkspur-pantry-3d216b8f",
+  "client": "Larkspur Pantry",
+  "run_id": "01a28f15-26ec-746d-9742-64752e9b063b",
+  "order_id": "larkspur-order-1",
+  "built_at": "2026-12-19T16:15:37+00:00",
+  "built_by": "factory/generic_discovery.py: model draft checked by code",
+  "conversation": "01a28f15-26ec-746d-9742-64752e9b063b.jsonl",
+  "questions_asked": 23,
+  "people": [
+    {
+      "id": "roisin",
+      "display_name": "Róisín · Customer care lead",
+      "role": "customer-care-lead"
+    },
+    {
+      "id": "declan",
+      "display_name": "Declan · Kitchen operations",
+      "role": "kitchen-operations"
+    },
+    {
+      "id": "aoife",
+      "display_name": "Aoife · Accounts",
+      "role": "accounts"
+    },
+    {
+      "id": "tomas",
+      "display_name": "Tomás · Office accounts",
+      "role": "account-manager"
+    }
+  ],
+  "approval": {
+    "limit_cents": null,
+    "status": "default",
+    "reason": "no answer or page stated an approval limit: every refund and credit waits for approval (the safe side)",
+    "channel": "approvals",
+    "channel_status": "default",
+    "channel_reason": "no channel named; the guide's generic approvals channel"
+  },
+  "defaults": [],
+  "world_reads": [
+    "kitchen_get_cutoffs",
+    "orders_get_subscription"
+  ]
+}

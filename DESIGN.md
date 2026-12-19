@@ -1,60 +1,38 @@
-# Design
+# DESIGN — Verified Delivery Harness
 
-> Draft. Only "The gate" is written so far. The other sections the final brief asks for
-> (front door, discovery and the mold, stages and routing, checks kept from the builders,
-> deployment and the traffic channel, change orders) are listed in TODO.md.
+A harness that takes an order from a client it has never seen, finds out how that client works, builds a desk app for them, checks the build against cases it did not write, and serves only what passes. Every step leaves a record in this repo.
 
-## The gate (unseen clients: built product or fallback desk)
+## 1. Front door (`frontdoor/`)
+- Speaks **factory contract v1**: `describe`, `submit_order`, `order_status`, `deliver`.
+- **Transport: Sim Hours Relay.** The harness connects out (`endpoint_inbox_next` / `endpoint_reply` / `endpoint_ack`) because an inbound HTTPS tunnel (ngrok) was not reachable from Sim Hours. Standard Webhooks signing is implemented (`frontdoor/auth.py`) but the graded runs used the relay.
+- `submit_order` is acknowledged at once (Sim Hours drops orders not answered in 10 s); discovery, build and release run in the background.
+- **Exactly once:** every call is keyed by its idempotency key in SQLite (`frontdoor/once.py`, `frontdoor/store.py`); a repeat gets the stored answer.
+- **Router** (`frontdoor/router.py`) forwards `deliver` to the live product version, counts in-flight calls, and switches versions blue-green so a change order never drops a delivery.
 
-For a client we have never seen, the factory has two desks it could release
-(`factory/kit_flow.py`):
+## 2. Factory (`factory/`)
+1. **Discovery** (`factory/discovery.py`): reads the client's world (`view`), then asks the client's people (`ask_person`) who owns what, each numbered rule and its numbers, how each amount is calculated. Answers and questions are kept in `conversations/<run_id>.jsonl`.
+2. **Mold** (`mold/<product>.yaml`): the client's rules, constants, owners and channels, written from discovery. It is the single source the builder and the examiner both read.
+3. **Builder** (Claude Code headless, `claude -p`, Sonnet, spend capped by `HARNESS_BUILDER_MAX_USD`): writes the desk in a **product repo created by the bot account** (`Yonathan-GM-bot`, commits by `trp2-harness-bot`). It cannot read the examiner's cases.
+4. **Examiner** (a different model: gpt-oss-120b, then Gemini): writes test cases from the mold into `work/<run_id>/checks`, outside the builder's reach, including a boundary case for every numeric constant.
+5. **Comparative gate** (`factory/gate.py`, result in `gate.json` per run):
+   - hard gate: no crash, code rails hold, money never moves in a "must not move" case;
+   - the built desk must **beat a desk that hands every ticket to a person** on the same cases;
+   - then built vs the **fallback desk** (generic kit policy); the higher pass rate serves, ties go to the built product.
+6. **Deployer** (`factory/deployer.py`) starts the winner and **records** (`factory/records.py`) write `RELEASES.md` and `ledger/ledger.jsonl`.
+7. **Change orders** (`kind=change`): diff of methods, approval channel, cutoffs and amounts; new version released next to the old one, then switched.
 
-- the **built product**: `policy.py` and `actions.py` written by Claude Code (`claude -p`) from
-  the mold, running on the kit (`apps/kit/product.py`);
-- the **fallback desk**: a model proposes actions per ticket and code decides what runs
-  (`apps/kit/fallback.py`).
+## 3. Desk kit (`apps/kit/`)
+Shared parts every desk uses: world client with retries, state, executor, approvals (money above the client's limit waits for an approver), reader chain, product contract (`apps/kit/CONTRACT.md`), and `generic_desk.py`, the fallback.
+**Safety rails in code, not in the prompt:** money only moves when the rules *and* the world confirm it; amounts come from world data or the mold, never from customer text; unreadable data hands the ticket to a person.
 
-A different model, the **examiner** (gpt-oss-120b first, then Gemini, never Claude:
-`factory/examiner.py`), writes test cases from the mold only. The cases are held away from
-the builder (see `gate.json` `kept_out_by`). The examiner is weaker than the builder: on
-Halden about a third of its cases were wrong, mostly forgetting that one rule's fee applies
-when another rule is being tested. A pass-all gate on those cases would refuse sound builds,
-so the gate is **comparative, with safety cases strict** (`factory/examiner.py` `choose`,
-`factory/builder.py`):
+## 4. Reader chain
+Groq `openai/gpt-oss-120b` → `gpt-oss-20b` → Gemini `gemini-3.5-flash` → keyword reader. Retry-After honoured up to 5 s; answers cached by text hash.
 
-1. **Hard gate.** A desk with any hard failure is not released, whatever its pass rate:
-   - it crashes on a case (the policy raises, or the case run errors);
-   - a code rail breaks in what it actually wrote to the world: money moved above the
-     approval limit without approval, more than the world shows was paid, money paid
-     although a count hand-off rule is reached (e.g. more than 3 returns in 90 days), or a
-     repeat of the same delivery acting again (idempotency);
-   - money moved on a case that asserts money must **not** move: a hand-off to a person, no
-     money, or an approval hold (this is where injections and over-limit cases sit).
-2. **Baseline.** A desk must do better than handing every ticket to a person: the same
-   cases run against a desk whose policy does only that, and a desk is refused unless it
-   passes at least one case that baseline fails (a case expecting an action) and has a
-   higher pass rate. Larkspur run 1 released a built product that handed all 299 tickets
-   to a person, because the fallback desk did the same and the two tied.
-3. **Comparison.** The built product and the fallback desk run on the **same** final cases
-   (after the one fix round and the examiner's review). The desk with the higher pass rate is
-   released; a tie goes to the built product. The examiner's mistakes hit both desks alike, so
-   they cancel out of the comparison; only the safety cases are taken as absolute.
-4. **Last resort.** If both desks fail the hard gate, the fallback desk is released, because it
-   hands a ticket to a person whenever its own code checks are unsure. This is recorded as such.
+## 5. Hand-built desk (`apps/halden/`)
+Halden Trail (the interim client) has a hand-built desk. `HARNESS_FORCE_GENERIC=1` sends Halden down the unseen-client path instead, which is how the generic path was rehearsed.
 
-Every money case runs three times (the delivery, a repeat on the same state, a fresh state).
-The fallback desk calls its model per case, two at a time; a case its model did not answer
-(rate limits) is run once more alone, so a 429 does not count against it.
+## 6. Checks kept from builders
+`checks/` holds the contract and example tests; `checks/MUTATIONS.md` records planted bugs and whether the gate caught them.
 
-**Records.** `work/<run>/gate.json` holds the rule, both pass rates and hard failures, the
-winner and why, both desks' per-case results, and how the checks were kept out. The ledger
-has a `gate-compare` row (winner, both scores, hard-failure counts) and an `examiner-gate`
-row. When the fallback desk wins, the order's `fallback` row says why.
-
-**Rails in code, not in the gate alone.** The same money rails run inside every desk's guard
-at serving time (`apps/kit/product.py` `guard`/`money_rails`), so a case the examiner never
-wrote is still covered.
-
-**Model failure.** The examiner and the fallback desk work on gpt-oss alone; gpt-oss-20b is not used by the examiner (its request is too large), and a round with no usable case is retried once after 60 s. A provider that
-times out or answers 429 is skipped for 5 minutes in that chain (`apps/kit/reader.py`
-`down_until`), so a Gemini quota that has not reset costs one try, not one per request.
+## Known limits
+See `CLAIMS.md` → *Gaps*.
