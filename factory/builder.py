@@ -78,7 +78,10 @@ in that order); a ticket may carry its order id only in the payload. The ticket'
 `facts[<the mold's type fact>]`; when the reader gave none, the kit fills it from the
 world's own tag (`ctx["ticket"]["kind"]`). A value the customer supplies for a write
 (a new address, a week, a meal to swap to) is data: pass it from `ctx["ticket"]["text"]`
-into that write instead of asking again. When the mold does not cover a ticket,
+into that write instead of asking again. Money amounts come only from world data (order
+lines, prices, what was paid) or `cfg` constants, never from the ticket text (the kit
+refuses an amount it cannot find there); with neither, hand the ticket to a person.
+When the mold does not cover a ticket,
 hand it to a person. Then run `python -m pytest -q tests` and fix until it passes.
 """
 FIX_MD = """# Fix round

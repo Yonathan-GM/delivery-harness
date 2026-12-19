@@ -41,8 +41,8 @@ from the desk's decision (Larkspur has no "with_person" status); cases no desk c
 pass are dropped (unreachable ids, made-up amounts). Offline rerun of run 2's gate:
 built 10/19 = fallback (offline, no model) 10/19 = baseline 10/19.
 Open:
-- Missing-item refunds: no world read carries a meal price; only the customer's text
-  ("12.50 please") does. Whether a customer-named amount, capped by code at what was
-  paid and held for approval, may be used is a policy decision for the user.
+- Missing-item refunds (decided): never an amount from the customer's text. Discovery
+  asks the money owner how each money action's amount is calculated (constant with
+  source); the kit refuses money matching no world amount or mold constant.
 - Hand-off status: the kit writes "pending"; some examiner cases expect "open".
 - Cases expecting "solved" for a skip whose world has no subscription are still kept.

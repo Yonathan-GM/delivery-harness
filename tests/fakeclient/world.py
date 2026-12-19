@@ -126,6 +126,8 @@ ANSWERS = {
         (("approv", "limit", "refund above"), "Approvals are Dana's area, ask her."),
     ],
     "dana": [
+        (("how much",), "A damaged box is refunded at the box price on the order line. A late "
+                        "box gets $5.00 credit for a late box, whatever the plan."),
         (("approv", "limit", "above", "threshold", "refund"),
          "Any single refund above $60 needs my approval in the refunds channel. Exactly $60 "
          "does not. Store credit never needs approval."),

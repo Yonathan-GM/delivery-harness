@@ -209,8 +209,40 @@ def test_topics_tools_and_jobs_get_specific_questions_no_checklist(tmp_path):
     tools = {r["question_id"] for r in rows if r["area"] == "action"}
     assert {"tool-subscription_skip", "tool-payments_refund"} <= tools
     assert not [r for r in rows if r["area"] not in
-                ("suggested", "ownership", "rule", "rule-number", "topic", "action", "job")]
+                ("suggested", "ownership", "rule", "rule-number", "topic", "action", "job",
+                 "amount")]
     mold = out["mold"]
     assert {a["tool"] for a in mold["actions"].values()} >= {
         "subscription_skip", "subscription_pause", "payments_refund"}
     assert out["asked"] <= MAX_QUESTIONS
+
+
+def test_money_owner_is_asked_how_each_amount_is_calculated(tmp_path):
+    """User decision after Larkspur run 2: a refund amount never comes from the
+    customer's text. Discovery asks the money owner, per money action, how the amount is
+    calculated and keeps the answer as a constant with its source."""
+    from factory.generic_discovery import amount_constants
+    world, d = discovery(tmp_path, None)
+    out = d.run()
+    rows = [r for r in d.log_rows if r.get("kind") == "ask_person" and r["area"] == "amount"]
+    assert {r["question_id"] for r in rows} == {"amount-payments_refund",
+                                                "amount-payments_issue_credit"}
+    assert {r["persona"] for r in rows if not r["deflected"]} == {"dana"}
+    consts = out["mold"]["constants"]
+    late = {k: v for k, v in consts.items() if k.endswith("late_box")}
+    assert late and all(v["value"] == 500 and v["unit"] == "cents"
+                        and v["sources"][0].startswith("q:amount-") for v in late.values())
+    # an answer without a number is kept as how the amount is calculated
+    assert amount_constants("payments_refund", "amount-payments_refund",
+                            "At the meal price on the order line.") == {
+        "refund_amount_rule": {"value": "At the meal price on the order line.", "unit": "text",
+                               "quote": "At the meal price on the order line.",
+                               "sources": ["q:amount-payments_refund"], "status": "confirmed",
+                               "reason": "stated in q:amount-payments_refund"}}
+
+
+def test_kit_refuses_an_amount_only_the_customer_named(tmp_path):
+    from apps.kit.product import grounded_amounts
+    world = {"orders_get": {"lines": [{"paid": 4500, "remaining": 4500}]}}
+    ok = grounded_amounts(world, {"credit_percent": 50, "late_credit": 500})
+    assert {4500, 2250, 500} <= ok and 1250 not in ok

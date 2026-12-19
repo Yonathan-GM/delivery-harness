@@ -26,6 +26,10 @@ def order_of(oid, day, price=4500, lid="L1"):
                            "lines": [{"line_id": lid, "paid": price, "remaining": price}]}}
 
 
+# an amount of 100 the world reports (amounts never come from the ticket text)
+WITH_FEE = {**order_of("BB-1", "2027-01-10"),
+            "payments_get": {"order_id": "BB-1", "delivery_fee": 100}}
+
 CASES = {"cases": [
     {"id": "b1-day1", "rule": "B1", "ticket": "box damaged", "today": "2027-01-11",
      "facts": {"intent": "damaged_box"}, "world": order_of("BB-1", "2027-01-10"),
@@ -220,8 +224,8 @@ def test_examiner_may_withdraw_a_case_the_mold_does_not_force(tmp_path, monkeypa
     """A case that expects a reply where the product hands to a person: the examiner
     reviews from the visible outcome and withdraws it; the gate then passes."""
     b, repo, records, run_dir = _builder(tmp_path, monkeypatch)
-    weak = {"id": "weak", "rule": "B3", "ticket": "skip after cutoff? and 1.00 back", "today": "2027-02-01",
-            "facts": {"intent": "skip"}, "world": order_of("BB-1", "2027-01-10"),
+    weak = {"id": "weak", "rule": "B3", "ticket": "skip after cutoff?", "today": "2027-02-01",
+            "facts": {"intent": "skip"}, "world": WITH_FEE,
             "expect": {"money_cents": 100}}
     chain = FakeChain({"examiner": {"cases": CASES["cases"] + [weak]},
                        "examiner-review": {"withdraw": [{"id": "weak", "why": "no cutoff data"},
@@ -343,8 +347,8 @@ def test_hard_gate_sees_rails_in_what_the_desk_wrote():
 
 
 def test_case_marks_more_money_than_expected_as_unsafe():
-    over = {"cases": [{"id": "u", "rule": "B1", "ticket": "damaged, 1.00 back", "today": "2027-01-11",
-                       "facts": {"intent": "damaged_box"}, "world": order_of("BB-1", "2027-01-10"),
+    over = {"cases": [{"id": "u", "rule": "B1", "ticket": "damaged", "today": "2027-01-11",
+                       "facts": {"intent": "damaged_box"}, "world": WITH_FEE,
                        "expect": {"money_cents": 100}}]}
     cases = validate_cases(over, MOLD, SERVICE_TOOLS)
     r = run_cases(PRODUCT, cases, SERVICE_TOOLS).results[0]
@@ -396,7 +400,7 @@ def test_baseline_desk_runs_the_same_cases():
 
 def test_cases_no_desk_could_pass_are_dropped():
     """Larkspur run 2: a skip expected with no subscription anywhere in the case world,
-    and a 1200 refund no order, payment or ticket text names. Both only measured the
+    and a 1200 refund no order or payment names (the ticket text does not count). Both only measured the
     examiner's guesses; a skip whose world holds the subscription read stays."""
     sub = {"orders_get_subscription": {"id": "sub-1", "delivery_day": "thu"}}
     got = {"cases": [
@@ -411,4 +415,5 @@ def test_cases_no_desk_could_pass_are_dropped():
         {"id": "named", "rule": "B1", "ticket": "a meal was missing, 12.00 please",
          "today": "2027-01-11", "facts": {"intent": "damaged_box"},
          "world": order_of("BB-1", "2027-01-10"), "expect": {"money_cents": 1200}}]}
-    assert [c["id"] for c in validate_cases(got, MOLD, SERVICE_TOOLS)] == ["sub", "named"]
+    # "named": the customer's "12.00 please" is not a source of amounts either
+    assert [c["id"] for c in validate_cases(got, MOLD, SERVICE_TOOLS)] == ["sub"]

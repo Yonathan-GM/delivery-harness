@@ -113,6 +113,37 @@ def ticket_view(raw, ticket_id: str) -> dict:
             "status": first(inner, "status", default=None)}
 
 
+def _ints(value, depth: int = 0):
+    if depth > 6:
+        return
+    if isinstance(value, dict):
+        for v in value.values():
+            yield from _ints(v, depth + 1)
+    elif isinstance(value, list):
+        for v in value[:50]:
+            yield from _ints(v, depth + 1)
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        yield value
+
+
+def grounded_amounts(world: dict | None, cfg: dict | None) -> set[int]:
+    """Money amounts a desk may move: an integer the world reports (a line, a price, what
+    is left), a mold constant (as cents, or units x100), a percent or basis-point share
+    of a world amount, a constant times a world count, or the sum of two world amounts.
+    Never a number from the customer's text (user decision after Larkspur run 2)."""
+    w = {int(v) for v in _ints(world or {}) if v == int(v) and 0 < v < 10**9}
+    c = [v for k, v in (cfg or {}).items() if k != "approval_limit_cents"
+         for v in _ints(v)]
+    out = set(w) | {a + b for a in w for b in w if len(w) <= 60}
+    for v in c:
+        out.update({int(v), int(round(v * 100))})
+        if 0 < v <= 10000:
+            out.update({int(x * v // 100) for x in w} | {int(x * v // 10000) for x in w})
+        out.update({int(round(v * n)) for n in w if 0 < n <= 20}
+                   | {int(round(v * 100 * n)) for n in w if 0 < n <= 20})
+    return out
+
+
 TYPE_FACTS = ("ticket_type", "intent", "type", "category", "kind")
 
 
@@ -405,7 +436,8 @@ class ProductDesk(BaseDesk):
         return self.policy_version, self.cfg
 
     # ------------------------------------------------------------ guard
-    def money_rails(self, decision: Decision, world: dict | None) -> str | None:
+    def money_rails(self, decision: Decision, world: dict | None,
+                    cfg: dict | None = None) -> str | None:
         """Code rails on money for any policy (built or model): an amount never above
         what the world reports for that line or order, and no money where a count
         hand-off rule is reached or its history read is missing."""
@@ -418,6 +450,10 @@ class ProductDesk(BaseDesk):
             if backing and a.amount_cents > max(backing):
                 return (f"{a.kind} {fmt_cents(a.amount_cents)} is above what the world "
                         f"reports for {a.line_id or 'the order'}")
+            if cfg is not None and a.amount_cents not in grounded_amounts(world, cfg):
+                # never an amount from the customer's text: only world data or the mold
+                return (f"{a.kind} {fmt_cents(a.amount_cents)} matches no amount in the "
+                        f"world data or the mold's constants")
         from .gather import schemas_of
         return count_rule_block(self.mold, world, schemas_of(self.world))
 
@@ -433,7 +469,7 @@ class ProductDesk(BaseDesk):
                 raise ValueError(f"action {a.kind} has no world call")
             if self.is_money(a) and a.amount_cents <= 0:
                 raise ValueError(f"money action {a.kind} without a positive amount")
-        why = self.money_rails(decision, world)
+        why = self.money_rails(decision, world, cfg)
         if why:
             return Decision(actions=[Action("note", rules=["safety"], params={
                 "text": f"Automatic handling stopped: {why}. Please handle."}),

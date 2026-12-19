@@ -347,8 +347,9 @@ def unreachable_ids(exp: dict, world: dict, tools: list[dict]) -> list[str]:
 
 
 def amount_grounded(exp: dict, world: dict, case: dict, mold: dict) -> bool:
-    """An expected amount must come from somewhere a desk can see: an integer in the
-    world, an amount in the ticket text, or a mold constant (or limit)."""
+    """An expected amount must come from where a desk may take it: an integer in the
+    world or a mold constant (or limit). Never the ticket text: the customer's
+    numbers are not a source of amounts (user decision after Larkspur run 2)."""
     want = [exp[k] for k in ("money_cents", "held_money_cents") if exp.get(k, 0) > 0]
     if not want:
         return True
@@ -356,9 +357,6 @@ def amount_grounded(exp: dict, world: dict, case: dict, mold: dict) -> bool:
     for v in _walk(world):
         if isinstance(v, int) and not isinstance(v, bool):
             seen.add(v)
-    for m in re.finditer(r"(\d+)(?:[.,](\d{2}))?", str(case.get("ticket") or "")):
-        seen.add(int(m.group(1)) * 100 + int(m.group(2) or 0))
-        seen.add(int(m.group(1)))
     consts = [v for v in _walk(mold.get("constants") or {})
               if isinstance(v, (int, float)) and not isinstance(v, bool)]
     world_ints = set(seen)

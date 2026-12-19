@@ -159,6 +159,11 @@ TOPIC_Q = ("About {topic}: what exactly do we do, with any limits or amounts, wh
            "or cutoff applies?")
 ACTION_Q = ("When a customer asks us to {what}, what should the desk do: when is it allowed, "
             "any limit, timing or cutoff, and does anyone approve it (in which channel)?")
+AMOUNT_Q = ("How much do we {what}, for each kind of case (for example a missing item, a "
+            "spoiled or damaged item, a late or wrong box)? Please give the amount or exactly "
+            "how it is calculated (a fixed sum, the item's price, a share of the order) and "
+            "where that price comes from.")
+PERCENT = re.compile(r"(\d{1,3}(?:\.\d+)?)\s?(?:%|per ?cent)", re.I)
 JOB_Q = ("The {job} job runs on a schedule: what must it contain, which tool or channel does "
          "it go to, when is it due, and what should happen if something is missing?")
 JOB_KIND = re.compile(r"\bschedule\.[a-z_]+\b")
@@ -191,6 +196,61 @@ def write_tools(tools: list[dict]) -> dict[str, dict]:
         if "idempotency_key" in (schema.get("properties") or {}) and \
                 not t["name"].startswith(WRITE_SKIP_PREFIX):
             out[t["name"]] = t
+    return out
+
+
+def money_tools(tools: list[dict]) -> list[str]:
+    """Write tools that move money: an integer amount argument (payments_refund,
+    payments_issue_credit)."""
+    out = []
+    for name, t in sorted(write_tools(tools).items()):
+        props = (t.get("inputSchema") or {}).get("properties") or {}
+        if any(k in props and (props[k] or {}).get("type") == "integer"
+               for k in ("amount", "amount_cents", "amount_minor")):
+            out.append(name)
+    return out
+
+
+def _slug(words: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", words.lower()).strip("_")[:30]
+
+
+def amount_constants(tool: str, qid: str, answer: str) -> dict[str, dict]:
+    """Constants from the money owner's answer to "how much do we refund...": each
+    amount (cents) or percentage, named after the action and the case it is for
+    ("EUR 12.50 for a missing meal" -> refund_amount_missing_meal = 1250). An answer
+    with no number (e.g. "the meal's price on the order line") is kept as a text
+    constant, so the builder knows how the amount is calculated. Sources: the answer."""
+    verb = _slug(tool.split("_", 1)[-1].replace("issue_", ""))
+    base = dict(sources=[f"q:{qid}"], status="confirmed", reason=f"stated in q:{qid}")
+    out: dict[str, dict] = {}
+
+    def name_for(m, kind):
+        after = answer[m.end():m.end() + 60]
+        before = answer[max(0, m.start() - 60):m.start()]
+        case = re.search(r"\b(?:for|on|per)\s+(?:a|an|the|each|any)?\s*((?:[a-z-]+\s?){1,3})",
+                         after, re.I) or re.search(r"((?:[a-z-]+\s){1,3})(?:is|are|gets?|:)\s*$",
+                                                   before, re.I)
+        words = []
+        for w in (case.group(1).split() if case else []):
+            if w.lower() in ("and", "or", "but", "with", "if", "when", "plus", "of", "is", "are"):
+                break
+            words.append(w)
+        tail = _slug(" ".join(words)) or str(len(out) + 1)
+        return f"{verb}_{kind}_{tail}"
+
+    for m in MONEY.finditer(answer):
+        cents = int(round(float(m.group(1).replace(",", "")) * 100))
+        out[name_for(m, "amount")] = {"value": cents, "unit": "cents",
+                                      "quote": answer[max(0, m.start() - 80):m.end() + 80].strip(),
+                                      **base}
+    for m in PERCENT.finditer(answer):
+        out[name_for(m, "percent")] = {"value": float(m.group(1)), "unit": "percent",
+                                       "quote": answer[max(0, m.start() - 80):m.end() + 80].strip(),
+                                       **base}
+    if not out and answer.strip():
+        out[f"{verb}_amount_rule"] = {"value": answer.strip()[:300], "unit": "text",
+                                      "quote": answer.strip()[:300], **base}
     return out
 
 
@@ -649,6 +709,15 @@ class GenericDiscovery:
                     break
                 self.ask_routed(f"tool-{name}", "action", ACTION_Q.format(
                     what=tool_phrase(name)), people, names, about=name.replace("_", " "))
+            # 6. Per money action, how the amount is calculated, to the money owner: amounts
+            #    come from world data, a policy page or this answer; never from the
+            #    customer's text (user decision after Larkspur run 2).
+            for name in money_tools(self.tools):
+                if self._asked >= MAX_QUESTIONS - 2:
+                    break
+                self.ask_routed(f"amount-{name}", "amount", AMOUNT_Q.format(
+                    what=tool_phrase(name)), people, names,
+                    about=f"{name.replace('_', ' ')} money amount price refunds credits")
             for job in dict.fromkeys(JOB_KIND.findall(brief)):
                 if self._asked >= MAX_QUESTIONS - 2:
                     break
@@ -690,7 +759,20 @@ class GenericDiscovery:
                                 for p in people]})
         self.fill_defaults(mold, sources)
         self.world_families(mold, brief)
+        self.amount_answers(mold)
         return moldlib.validate(mold)
+
+    def amount_answers(self, mold: dict) -> None:
+        """The money owner's "how much" answers as constants, unless the draft already
+        has a constant citing that answer."""
+        consts = mold.setdefault("constants", {})
+        cited = {s for c in consts.values() if isinstance(c, dict) for s in c.get("sources") or []}
+        for r in self._answers():
+            qid = str(r.get("question_id") or "")
+            if not qid.startswith("amount-") or r["deflected"] or f"q:{qid}" in cited:
+                continue
+            for k, v in amount_constants(qid[len("amount-"):], qid, r["answer"]).items():
+                consts.setdefault(k, v)
 
     def world_families(self, mold: dict, brief: str) -> None:
         """Every world write tool is an action the mold lists, and every schedule.* job
